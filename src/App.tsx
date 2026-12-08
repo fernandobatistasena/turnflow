@@ -11,7 +11,6 @@ import {
   ShoppingBag,
   Sparkles,
   Square,
-  Store,
   TrendingUp,
   UserCheck,
   UserMinus,
@@ -509,13 +508,19 @@ export default function App() {
       {/* CABEÇALHO SUPERIOR */}
       <header className="bg-slate-900 text-white px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-md z-10">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center shadow">
-            <Store className="w-5 h-5 text-white" />
+          <div className="w-11 h-11 rounded-xl overflow-hidden border border-emerald-400/40 bg-gradient-to-br from-blue-600 to-emerald-500 shadow-md shrink-0">
+            <img
+              src="/assets/aistudio/05_b2f866d7.jpeg"
+              alt="TurnFlow"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover object-top"
+            />
           </div>
           <div>
             <div className="flex items-center gap-2">
               <h1 className="font-extrabold text-base sm:text-lg tracking-tight leading-none">
-                TurnFlow
+                <span className="text-white">Turn</span>
+                <span className="text-emerald-400">Flow</span>
               </h1>
               <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 rounded-full">
                 Loja Matriz

@@ -8,7 +8,6 @@ import {
   Coffee,
   Pencil,
   Plus,
-  Settings,
   ShieldCheck,
   Trash2,
   TrendingUp,
@@ -147,12 +146,18 @@ export function SettingsModal({
         {/* Cabeçalho */}
         <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center">
-              <Settings className="w-6 h-6 text-amber-400" />
+            <div className="w-10 h-10 rounded-xl overflow-hidden border border-emerald-400/40 bg-gradient-to-br from-blue-600 to-emerald-500 shrink-0 shadow-sm">
+              <img
+                src="/assets/aistudio/05_b2f866d7.jpeg"
+                alt="TurnFlow"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-top"
+              />
             </div>
             <div>
               <h3 className="text-lg sm:text-xl font-extrabold leading-tight">
-                TurnFlow • Painel Administrativo &amp; Relatórios
+                <span className="text-white">Turn</span>
+                <span className="text-emerald-400">Flow</span> • Painel Administrativo &amp; Relatórios
               </h3>
               <p className="text-xs text-slate-400">
                 Relatórios de temporizadores, cadastro de equipe, pausas e motivos
