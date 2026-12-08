@@ -1,0 +1,2264 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TurnFlow - Controle de Atendimento</title>
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Fonte Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <!-- Lucide Icons via CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+    }
+    /* Customização sutil da barra de rolagem para tablet */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.4);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(100, 116, 139, 0.6);
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 select-none overflow-hidden">
+
+  <!-- Container Principal onde a aplicação será renderizada -->
+  <div id="app" class="h-screen w-full"></div>
+
+  <script>
+    // =========================================================================
+    // CONSTANTES E DADOS INICIAIS
+    // =========================================================================
+    const INITIAL_SELLERS = [
+      { id: 'v1', name: 'Ana (Vendedora A)', shortName: 'Ana', code: 'A', color: 'bg-blue-600' },
+      { id: 'v2', name: 'Bruno (Vendedor B)', shortName: 'Bruno', code: 'B', color: 'bg-emerald-600' },
+      { id: 'v3', name: 'Carla (Vendedora C)', shortName: 'Carla', code: 'C', color: 'bg-purple-600' },
+      { id: 'v4', name: 'Diego (Vendedor D)', shortName: 'Diego', code: 'D', color: 'bg-amber-600' },
+      { id: 'v5', name: 'Elena (Vendedora E)', shortName: 'Elena', code: 'E', color: 'bg-rose-600' },
+    ];
+
+    const INITIAL_LOSS_REASONS = [
+      'Preço / Condição de Pagamento',
+      'Sem numeração / Falta no Estoque',
+      'Só pesquisando / Olhando',
+      'Não gostou do modelo / Estilo',
+      'Troca / Devolução / Ajuste',
+    ];
+
+    const INITIAL_PAUSE_TYPES = [
+      'Almoço',
+      'Café / Lanche',
+      'Arrumando Estoque',
+      'Arrumando Seção',
+      'Banheiro',
+      'Atestado / Médico',
+      'Férias',
+    ];
+
+    const STORAGE_KEY = 'turnflow_pro_html_v1';
+
+    // =========================================================================
+    // ESTADO GLOBAL DA APLICAÇÃO
+    // =========================================================================
+    const state = {
+      isAuthenticated: false,
+      loginUser: 'vendas',
+      loginPass: '123',
+      loginError: '',
+
+      adminCreds: { user: 'admin', pass: 'admin123' },
+      showAdminLoginModal: false,
+      adminLoginInputUser: '',
+      adminLoginInputPass: '',
+      adminLoginError: '',
+
+      showSettingsModal: false,
+      settingsTab: 'reports', // 'reports' | 'sellers' | 'pauses' | 'lossReasons' | 'security'
+      reportTab: 'timers',    // 'timers' | 'pauses' | 'sales'
+
+      now: Date.now(),
+
+      allSellers: [...INITIAL_SELLERS],
+      lossReasons: [...INITIAL_LOSS_REASONS],
+      pauseTypes: [...INITIAL_PAUSE_TYPES],
+
+      availableQueue: [],   // { sellerId, joinedAt }
+      attendingList: [],    // { sellerId, startTime }
+      pausedList: [],       // { sellerId, reason, startTime }
+      history: [],          // Histórico de atendimentos concluídos
+      pauseHistory: [],     // Histórico de pausas concluídas
+      availableHistory: [], // Histórico de períodos na fila
+
+      // Modais Operacionais
+      pausingSellerId: null,
+      finishingSession: null,
+      outcomeType: null, // 'SALE' | 'LOSS'
+      saleValue: '',
+      saleItems: '1',
+      selectedLossReason: '',
+      customLossNote: '',
+      showResetConfirm: false,
+
+      // Inputs do Painel de Configurações
+      newSellerName: '',
+      editingSellerId: null,
+      editingSellerName: '',
+      newLossReasonInput: '',
+      newPauseTypeInput: '',
+      editAdminUser: 'admin',
+      editAdminPass: 'admin123',
+      adminSavedFeedback: false,
+    };
+
+    // =========================================================================
+    // PERSISTÊNCIA LOCAL (LOCALSTORAGE)
+    // =========================================================================
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed.allSellers) state.allSellers = parsed.allSellers;
+          if (parsed.lossReasons) state.lossReasons = parsed.lossReasons;
+          if (parsed.pauseTypes) state.pauseTypes = parsed.pauseTypes;
+          if (parsed.adminCreds) {
+            state.adminCreds = parsed.adminCreds;
+            state.editAdminUser = parsed.adminCreds.user;
+            state.editAdminPass = parsed.adminCreds.pass;
+          }
+          if (parsed.availableQueue) state.availableQueue = parsed.availableQueue;
+          if (parsed.attendingList) state.attendingList = parsed.attendingList;
+          if (parsed.pausedList) state.pausedList = parsed.pausedList;
+          if (parsed.history) state.history = parsed.history;
+          if (parsed.pauseHistory) state.pauseHistory = parsed.pauseHistory;
+          if (parsed.availableHistory) state.availableHistory = parsed.availableHistory;
+        }
+      } catch (e) {
+        console.error('Erro ao carregar dados salvos:', e);
+      }
+    }
+
+    function saveState() {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            allSellers: state.allSellers,
+            lossReasons: state.lossReasons,
+            pauseTypes: state.pauseTypes,
+            adminCreds: state.adminCreds,
+            availableQueue: state.availableQueue,
+            attendingList: state.attendingList,
+            pausedList: state.pausedList,
+            history: state.history,
+            pauseHistory: state.pauseHistory,
+            availableHistory: state.availableHistory,
+          })
+        );
+      } catch (e) {
+        console.error('Erro ao salvar dados:', e);
+      }
+    }
+
+    // =========================================================================
+    // UTILITÁRIOS DE FORMATAÇÃO E SEGURANÇA HTML
+    // =========================================================================
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    function formatDuration(startTimeMs, nowMs) {
+      const diffSeconds = Math.max(0, Math.floor((nowMs - startTimeMs) / 1000));
+      return formatSecondsHuman(diffSeconds);
+    }
+
+    function formatSecondsHuman(totalSeconds) {
+      const safeSec = Math.max(0, Math.floor(totalSeconds || 0));
+      const hrs = Math.floor(safeSec / 3600);
+      const mins = Math.floor((safeSec % 3600) / 60);
+      const secs = safeSec % 60;
+      if (hrs > 0) {
+        return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+      }
+      return `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+    }
+
+    function formatCurrency(value) {
+      return new Intl.NumberFormat('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+      }).format(value || 0);
+    }
+
+    function getSellerById(id) {
+      return state.allSellers.find((s) => s.id === id);
+    }
+
+    // =========================================================================
+    // CÁLCULOS ANALÍTICOS (INDICADORES E TEMPORIZADORES)
+    // =========================================================================
+    function getOfflineSellers() {
+      const attendingIds = new Set(state.attendingList.map((a) => a.sellerId));
+      const availableIds = new Set(state.availableQueue.map((q) => q.sellerId));
+      const pausedIds = new Set(state.pausedList.map((p) => p.sellerId));
+      return state.allSellers.filter(
+        (s) => !attendingIds.has(s.id) && !availableIds.has(s.id) && !pausedIds.has(s.id)
+      );
+    }
+
+    function getStats() {
+      const total = state.history.length;
+      const sales = state.history.filter((h) => h.sold);
+      const totalSalesCount = sales.length;
+      const totalRevenue = sales.reduce((acc, curr) => acc + (curr.value || 0), 0);
+      const conversionRate = total > 0 ? Math.round((totalSalesCount / total) * 100) : 0;
+      const averageTicket = totalSalesCount > 0 ? totalRevenue / totalSalesCount : 0;
+
+      return {
+        total,
+        totalSalesCount,
+        totalLossesCount: total - totalSalesCount,
+        totalRevenue,
+        conversionRate,
+        averageTicket,
+      };
+    }
+
+    function getTimerAnalytics() {
+      const now = state.now;
+      const perSeller = state.allSellers.map((seller) => {
+        const sellerAttends = state.history.filter((h) => h.sellerId === seller.id);
+        const completedAttendSec = sellerAttends.reduce((acc, h) => acc + (h.durationSec || 0), 0);
+
+        const activeAttend = state.attendingList.find((a) => a.sellerId === seller.id);
+        const activeAttendSec = activeAttend
+          ? Math.max(0, Math.floor((now - activeAttend.startTime) / 1000))
+          : 0;
+
+        const totalAttendSec = completedAttendSec + activeAttendSec;
+
+        const tmaSec =
+          sellerAttends.length > 0
+            ? Math.round(completedAttendSec / sellerAttends.length)
+            : activeAttendSec;
+
+        const salesAttends = sellerAttends.filter((h) => h.sold);
+        const lossAttends = sellerAttends.filter((h) => !h.sold);
+        const tmaSalesSec =
+          salesAttends.length > 0
+            ? Math.round(
+                salesAttends.reduce((acc, h) => acc + (h.durationSec || 0), 0) / salesAttends.length
+              )
+            : 0;
+        const tmaLossSec =
+          lossAttends.length > 0
+            ? Math.round(
+                lossAttends.reduce((acc, h) => acc + (h.durationSec || 0), 0) / lossAttends.length
+              )
+            : 0;
+
+        const sellerAvailRecords = state.availableHistory.filter((a) => a.sellerId === seller.id);
+        const completedAvailSec = sellerAvailRecords.reduce(
+          (acc, a) => acc + (a.durationSec || 0),
+          0
+        );
+        const activeAvail = state.availableQueue.find((q) => q.sellerId === seller.id);
+        const activeAvailSec = activeAvail
+          ? Math.max(0, Math.floor((now - activeAvail.joinedAt) / 1000))
+          : 0;
+        const totalAvailableSec = completedAvailSec + activeAvailSec;
+
+        const sellerPauseRecords = state.pauseHistory.filter((p) => p.sellerId === seller.id);
+        const completedPauseSec = sellerPauseRecords.reduce(
+          (acc, p) => acc + (p.durationSec || 0),
+          0
+        );
+        const activePause = state.pausedList.find((p) => p.sellerId === seller.id);
+        const activePauseSec = activePause
+          ? Math.max(0, Math.floor((now - activePause.startTime) / 1000))
+          : 0;
+        const totalPauseSec = completedPauseSec + activePauseSec;
+        const pauseCount = sellerPauseRecords.length + (activePause ? 1 : 0);
+
+        const totalLoggedSec = totalAttendSec + totalAvailableSec + totalPauseSec;
+
+        const attendPct = totalLoggedSec > 0 ? Math.round((totalAttendSec / totalLoggedSec) * 100) : 0;
+        const availablePct =
+          totalLoggedSec > 0 ? Math.round((totalAvailableSec / totalLoggedSec) * 100) : 0;
+        const pausePct = totalLoggedSec > 0 ? Math.round((totalPauseSec / totalLoggedSec) * 100) : 0;
+
+        let currentStatus = 'Offline';
+        if (activeAttend) currentStatus = 'Em Atendimento';
+        else if (activePause) currentStatus = `Pausa: ${activePause.reason}`;
+        else if (activeAvail) currentStatus = 'Disponível';
+
+        return {
+          seller,
+          currentStatus,
+          attendCount: sellerAttends.length,
+          totalAttendSec,
+          tmaSec,
+          tmaSalesSec,
+          tmaLossSec,
+          totalAvailableSec,
+          totalPauseSec,
+          pauseCount,
+          totalLoggedSec,
+          attendPct,
+          availablePct,
+          pausePct,
+        };
+      });
+
+      const storeTotalAttendSec = perSeller.reduce((acc, s) => acc + s.totalAttendSec, 0);
+      const storeTotalAvailableSec = perSeller.reduce((acc, s) => acc + s.totalAvailableSec, 0);
+      const storeTotalPauseSec = perSeller.reduce((acc, s) => acc + s.totalPauseSec, 0);
+      const completedHistoryTotalSec = state.history.reduce((acc, h) => acc + (h.durationSec || 0), 0);
+      const storeTmaSec =
+        state.history.length > 0 ? Math.round(completedHistoryTotalSec / state.history.length) : 0;
+
+      const pauseByReasonMap = {};
+      state.pauseHistory.forEach((p) => {
+        if (!pauseByReasonMap[p.reason]) {
+          pauseByReasonMap[p.reason] = { reason: p.reason, count: 0, totalSec: 0 };
+        }
+        pauseByReasonMap[p.reason].count += 1;
+        pauseByReasonMap[p.reason].totalSec += p.durationSec || 0;
+      });
+      state.pausedList.forEach((p) => {
+        const elapsed = Math.max(0, Math.floor((now - p.startTime) / 1000));
+        if (!pauseByReasonMap[p.reason]) {
+          pauseByReasonMap[p.reason] = { reason: p.reason, count: 0, totalSec: 0 };
+        }
+        pauseByReasonMap[p.reason].count += 1;
+        pauseByReasonMap[p.reason].totalSec += elapsed;
+      });
+
+      const pauseByReason = Object.values(pauseByReasonMap).sort((a, b) => b.totalSec - a.totalSec);
+
+      return {
+        perSeller,
+        storeTotalAttendSec,
+        storeTotalAvailableSec,
+        storeTotalPauseSec,
+        storeTmaSec,
+        pauseByReason,
+      };
+    }
+
+    // =========================================================================
+    // AÇÕES / HANDLERS DO SISTEMA
+    // =========================================================================
+    function recordAvailableExit(sellerId, exitReason, timestamp = Date.now()) {
+      const queueEntry = state.availableQueue.find((q) => q.sellerId === sellerId);
+      if (queueEntry) {
+        const durationSec = Math.max(1, Math.floor((timestamp - queueEntry.joinedAt) / 1000));
+        const seller = getSellerById(sellerId);
+        state.availableHistory.unshift({
+          id: `avail_${timestamp}_${sellerId}`,
+          sellerId,
+          sellerName: seller ? seller.name : 'Vendedor',
+          startTime: queueEntry.joinedAt,
+          endTime: timestamp,
+          durationSec,
+          exitReason,
+        });
+      }
+    }
+
+    function recordPauseExit(sellerId, timestamp = Date.now()) {
+      const pauseEntry = state.pausedList.find((p) => p.sellerId === sellerId);
+      if (pauseEntry) {
+        const durationSec = Math.max(1, Math.floor((timestamp - pauseEntry.startTime) / 1000));
+        const seller = getSellerById(sellerId);
+        state.pauseHistory.unshift({
+          id: `pause_${timestamp}_${sellerId}`,
+          sellerId,
+          sellerName: seller ? seller.name : 'Vendedor',
+          reason: pauseEntry.reason,
+          startTime: pauseEntry.startTime,
+          endTime: timestamp,
+          durationSec,
+        });
+      }
+    }
+
+    function handleLoginSubmit(e) {
+      e.preventDefault();
+      if (state.loginUser.trim().toLowerCase() === 'vendas' && state.loginPass.trim() === '123') {
+        state.isAuthenticated = true;
+        state.loginError = '';
+      } else {
+        state.loginError = 'Usuário ou senha inválidos. Utilize vendas / 123.';
+      }
+      render();
+    }
+
+    function handleEnterQueue(sellerId) {
+      if (!state.availableQueue.some((q) => q.sellerId === sellerId)) {
+        state.availableQueue.push({ sellerId, joinedAt: Date.now() });
+        saveState();
+        render();
+      }
+    }
+
+    function handleGoOffline(sellerId) {
+      recordAvailableExit(sellerId, 'OFFLINE');
+      state.availableQueue = state.availableQueue.filter((q) => q.sellerId !== sellerId);
+      saveState();
+      render();
+    }
+
+    function handleOpenPauseModal(sellerId) {
+      state.pausingSellerId = sellerId;
+      render();
+    }
+
+    function handleStartPause(sellerId, reason) {
+      const timestamp = Date.now();
+      recordAvailableExit(sellerId, 'PAUSE', timestamp);
+      state.availableQueue = state.availableQueue.filter((q) => q.sellerId !== sellerId);
+      state.pausedList = [
+        ...state.pausedList.filter((p) => p.sellerId !== sellerId),
+        { sellerId, reason, startTime: timestamp },
+      ];
+      state.pausingSellerId = null;
+      saveState();
+      render();
+    }
+
+    function handleResumeFromPause(sellerId) {
+      const timestamp = Date.now();
+      recordPauseExit(sellerId, timestamp);
+      state.pausedList = state.pausedList.filter((p) => p.sellerId !== sellerId);
+      state.availableQueue.push({ sellerId, joinedAt: timestamp });
+      saveState();
+      render();
+    }
+
+    function handlePauseToOffline(sellerId) {
+      recordPauseExit(sellerId, Date.now());
+      state.pausedList = state.pausedList.filter((p) => p.sellerId !== sellerId);
+      saveState();
+      render();
+    }
+
+    function handleStartAttendance(sellerId) {
+      const timestamp = Date.now();
+      recordAvailableExit(sellerId, 'ATTENDANCE', timestamp);
+      state.availableQueue = state.availableQueue.filter((q) => q.sellerId !== sellerId);
+      state.attendingList.push({ sellerId, startTime: timestamp });
+      saveState();
+      render();
+    }
+
+    function handleOpenFinishModal(sellerId) {
+      const session = state.attendingList.find((a) => a.sellerId === sellerId);
+      if (!session) return;
+      state.finishingSession = session;
+      state.outcomeType = null;
+      state.saleValue = '';
+      state.saleItems = '1';
+      state.selectedLossReason = '';
+      state.customLossNote = '';
+      render();
+    }
+
+    function handleConfirmFinish() {
+      if (!state.finishingSession || !state.outcomeType) return;
+      if (state.outcomeType === 'LOSS' && !state.selectedLossReason) return;
+
+      const endTime = Date.now();
+      const durationSec = Math.max(1, Math.floor((endTime - state.finishingSession.startTime) / 1000));
+      const seller = getSellerById(state.finishingSession.sellerId);
+
+      const record = {
+        id: `att_${endTime}`,
+        sellerId: state.finishingSession.sellerId,
+        sellerName: seller ? seller.name : 'Vendedor',
+        startTime: state.finishingSession.startTime,
+        endTime,
+        durationSec,
+        sold: state.outcomeType === 'SALE',
+        value: state.outcomeType === 'SALE' ? parseFloat(state.saleValue.replace(',', '.')) || 0 : 0,
+        items: state.outcomeType === 'SALE' ? parseInt(state.saleItems, 10) || 1 : 0,
+        lossReason:
+          state.outcomeType === 'LOSS'
+            ? state.selectedLossReason === 'Outro motivo' && state.customLossNote.trim()
+              ? `Outro: ${state.customLossNote.trim()}`
+              : state.selectedLossReason || 'Não informado'
+            : null,
+      };
+
+      state.history.unshift(record);
+      state.attendingList = state.attendingList.filter(
+        (item) => item.sellerId !== state.finishingSession.sellerId
+      );
+      state.availableQueue.push({
+        sellerId: state.finishingSession.sellerId,
+        joinedAt: endTime,
+      });
+      state.finishingSession = null;
+      saveState();
+      render();
+    }
+
+    function handleOpenSettingsRequest() {
+      state.adminLoginInputUser = '';
+      state.adminLoginInputPass = '';
+      state.adminLoginError = '';
+      state.showAdminLoginModal = true;
+      render();
+    }
+
+    function handleAdminLoginSubmit(e) {
+      e.preventDefault();
+      if (
+        state.adminLoginInputUser.trim().toLowerCase() === state.adminCreds.user.trim().toLowerCase() &&
+        state.adminLoginInputPass.trim() === state.adminCreds.pass.trim()
+      ) {
+        state.showAdminLoginModal = false;
+        state.settingsTab = 'reports';
+        state.showSettingsModal = true;
+      } else {
+        state.adminLoginError = 'Usuário ou senha de administrador incorretos.';
+      }
+      render();
+    }
+
+    function handleAddSeller(e) {
+      e.preventDefault();
+      const trimmed = state.newSellerName.trim();
+      if (!trimmed) return;
+
+      const colors = [
+        'bg-indigo-600',
+        'bg-teal-600',
+        'bg-cyan-600',
+        'bg-fuchsia-600',
+        'bg-orange-600',
+        'bg-blue-600',
+        'bg-emerald-600',
+      ];
+      const nextLetter = String.fromCharCode(65 + (state.allSellers.length % 26));
+      const newSeller = {
+        id: `v_${Date.now()}`,
+        name: trimmed,
+        shortName: trimmed.split(' ')[0] || trimmed,
+        code: nextLetter,
+        color: colors[state.allSellers.length % colors.length],
+      };
+
+      state.allSellers.push(newSeller);
+      state.newSellerName = '';
+      saveState();
+      render();
+    }
+
+    function handleRemoveSeller(sellerId) {
+      state.allSellers = state.allSellers.filter((s) => s.id !== sellerId);
+      state.availableQueue = state.availableQueue.filter((q) => q.sellerId !== sellerId);
+      state.attendingList = state.attendingList.filter((a) => a.sellerId !== sellerId);
+      state.pausedList = state.pausedList.filter((p) => p.sellerId !== sellerId);
+      if (state.editingSellerId === sellerId) {
+        state.editingSellerId = null;
+        state.editingSellerName = '';
+      }
+      saveState();
+      render();
+    }
+
+    function handleStartEditSeller(sellerId) {
+      const seller = getSellerById(sellerId);
+      if (!seller) return;
+      state.editingSellerId = seller.id;
+      state.editingSellerName = seller.name;
+      render();
+    }
+
+    function handleCancelEditSeller() {
+      state.editingSellerId = null;
+      state.editingSellerName = '';
+      render();
+    }
+
+    function handleSaveEditSeller(sellerId) {
+      const trimmed = state.editingSellerName.trim();
+      if (!trimmed) return;
+
+      state.allSellers = state.allSellers.map((s) =>
+        s.id === sellerId
+          ? {
+              ...s,
+              name: trimmed,
+              shortName: trimmed.split(' ')[0] || trimmed,
+            }
+          : s
+      );
+      state.history = state.history.map((h) =>
+        h.sellerId === sellerId ? { ...h, sellerName: trimmed } : h
+      );
+      state.pauseHistory = state.pauseHistory.map((p) =>
+        p.sellerId === sellerId ? { ...p, sellerName: trimmed } : p
+      );
+      state.availableHistory = state.availableHistory.map((a) =>
+        a.sellerId === sellerId ? { ...a, sellerName: trimmed } : a
+      );
+
+      state.editingSellerId = null;
+      state.editingSellerName = '';
+      saveState();
+      render();
+    }
+
+    function handleAddPauseType(e) {
+      e.preventDefault();
+      const trimmed = state.newPauseTypeInput.trim();
+      if (!trimmed || state.pauseTypes.includes(trimmed)) return;
+      state.pauseTypes.push(trimmed);
+      state.newPauseTypeInput = '';
+      saveState();
+      render();
+    }
+
+    function handleRemovePauseType(pauseName) {
+      state.pauseTypes = state.pauseTypes.filter((p) => p !== pauseName);
+      saveState();
+      render();
+    }
+
+    function handleAddLossReason(e) {
+      e.preventDefault();
+      const trimmed = state.newLossReasonInput.trim();
+      if (!trimmed || state.lossReasons.includes(trimmed)) return;
+      state.lossReasons.push(trimmed);
+      state.newLossReasonInput = '';
+      saveState();
+      render();
+    }
+
+    function handleRemoveLossReason(reason) {
+      state.lossReasons = state.lossReasons.filter((r) => r !== reason);
+      saveState();
+      render();
+    }
+
+    function handleSaveAdminCredentials(e) {
+      e.preventDefault();
+      if (!state.editAdminUser.trim() || !state.editAdminPass.trim()) return;
+      state.adminCreds = {
+        user: state.editAdminUser.trim(),
+        pass: state.editAdminPass.trim(),
+      };
+      state.adminSavedFeedback = true;
+      saveState();
+      render();
+      setTimeout(() => {
+        state.adminSavedFeedback = false;
+        render();
+      }, 2500);
+    }
+
+    function handleResetDay() {
+      state.availableQueue = [];
+      state.attendingList = [];
+      state.pausedList = [];
+      state.history = [];
+      state.pauseHistory = [];
+      state.availableHistory = [];
+      state.showResetConfirm = false;
+      saveState();
+      render();
+    }
+
+    // =========================================================================
+    // RENDERIZAÇÃO DE TEMPLATES HTML
+    // =========================================================================
+    function renderLoginScreen() {
+      return `
+        <div class="min-h-screen bg-slate-900 flex items-center justify-center p-4 sm:p-6 select-none">
+          <div class="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200">
+            <div class="bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900 p-8 text-center text-white">
+              <div class="w-16 h-16 bg-blue-500/20 border border-blue-400/30 backdrop-blur-sm rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-inner">
+                <i data-lucide="store" class="w-9 h-9 text-blue-300"></i>
+              </div>
+              <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">TurnFlow</h1>
+              <p class="text-blue-200 text-sm mt-1">
+                Controle Inteligente de Fluxo de Atendimento
+              </p>
+            </div>
+
+            <form onsubmit="handleLoginSubmit(event)" class="p-6 sm:p-8 space-y-5">
+              <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                  Usuário do Terminal
+                </label>
+                <div class="relative">
+                  <i data-lucide="user" class="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2"></i>
+                  <input
+                    type="text"
+                    value="${escapeHtml(state.loginUser)}"
+                    oninput="state.loginUser = this.value"
+                    class="w-full pl-12 pr-4 py-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-semibold text-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    placeholder="vendas"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                  Senha de Acesso
+                </label>
+                <div class="relative">
+                  <i data-lucide="lock" class="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2"></i>
+                  <input
+                    type="password"
+                    value="${escapeHtml(state.loginPass)}"
+                    oninput="state.loginPass = this.value"
+                    class="w-full pl-12 pr-4 py-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-semibold text-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                    placeholder="•••"
+                  />
+                </div>
+              </div>
+
+              ${
+                state.loginError
+                  ? `
+                <div class="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium flex items-center gap-2">
+                  <i data-lucide="alert-circle" class="w-4 h-4 shrink-0"></i>
+                  <span>${escapeHtml(state.loginError)}</span>
+                </div>
+              `
+                  : ''
+              }
+
+              <button
+                type="submit"
+                class="w-full py-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-lg rounded-xl shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Entrar no Sistema</span>
+                <i data-lucide="arrow-right" class="w-5 h-5"></i>
+              </button>
+
+              <div class="pt-2 text-center">
+                <span class="inline-block px-3 py-1.5 bg-slate-100 text-slate-500 rounded-lg text-xs font-medium">
+                  Acesso padrão do tablet: <strong class="text-slate-700">vendas</strong> • Senha:
+                  <strong class="text-slate-700">123</strong>
+                </span>
+              </div>
+            </form>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMainDashboard() {
+      const stats = getStats();
+      const offlineSellers = getOfflineSellers();
+      const formattedClock = new Date(state.now).toLocaleTimeString('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+
+      // Lista de Disponíveis
+      let availableHtml = '';
+      if (state.availableQueue.length === 0) {
+        availableHtml = `
+          <div class="h-full flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+            <i data-lucide="users" class="w-11 h-11 text-slate-300 mb-2.5"></i>
+            <p class="font-bold text-slate-600 text-sm sm:text-base">Nenhum vendedor disponível</p>
+            <p class="text-xs text-slate-400 max-w-xs mt-1">
+              Toque em um vendedor no rodapé abaixo assim que ele chegar na loja.
+            </p>
+          </div>
+        `;
+      } else {
+        availableHtml = state.availableQueue
+          .map((queueItem, index) => {
+            const seller = getSellerById(queueItem.sellerId);
+            if (!seller) return '';
+            const isFirst = index === 0;
+            const joinedHour = queueItem.joinedAt
+              ? new Date(queueItem.joinedAt).toLocaleTimeString('pt-BR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })
+              : '';
+
+            return `
+              <div
+                class="group relative rounded-xl p-2.5 sm:p-3 transition-all border ${
+                  isFirst
+                    ? 'bg-gradient-to-r from-emerald-50/90 via-emerald-50/40 to-white border-emerald-400 ring-1 ring-emerald-400/40 shadow-sm'
+                    : 'bg-white border-slate-200/90 hover:border-slate-300 hover:shadow-xs'
+                }"
+              >
+                <div class="flex items-center justify-between gap-2.5">
+                  <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <div
+                      class="w-9 h-9 rounded-xl font-black text-sm flex items-center justify-center shrink-0 shadow-xs ${
+                        isFirst
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                      }"
+                    >
+                      ${index + 1}º
+                    </div>
+
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <h3 class="font-extrabold text-slate-900 text-sm sm:text-[15px] leading-snug break-words">
+                          ${escapeHtml(seller.name)}
+                        </h3>
+                        ${
+                          isFirst
+                            ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[9px] font-extrabold uppercase tracking-wider shrink-0">
+                                <i data-lucide="sparkles" class="w-2.5 h-2.5"></i> Vez
+                              </span>`
+                            : ''
+                        }
+                      </div>
+
+                      <div class="flex items-center gap-2 mt-1 flex-wrap">
+                        ${
+                          joinedHour
+                            ? `<span class="text-[11px] font-mono text-slate-400">Fila ${joinedHour}</span>`
+                            : ''
+                        }
+                        <span class="text-slate-300 text-[10px]">•</span>
+                        <button
+                          onclick="handleOpenPauseModal('${seller.id}')"
+                          title="Colocar vendedor em pausa / ausência"
+                          class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-md bg-amber-100/90 hover:bg-amber-200 text-amber-900 border border-amber-300/80 text-[11px] font-bold transition cursor-pointer"
+                        >
+                          <i data-lucide="plus" class="w-3 h-3 stroke-[2.5]"></i>
+                          <span>Pausa</span>
+                        </button>
+
+                        <button
+                          onclick="handleGoOffline('${seller.id}')"
+                          class="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-rose-600 font-medium px-1 py-0.5 rounded transition cursor-pointer"
+                        >
+                          <i data-lucide="user-minus" class="w-3 h-3"></i>
+                          <span>Sair</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onclick="handleStartAttendance('${seller.id}')"
+                    class="px-3 sm:px-3.5 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm flex items-center gap-1.5 shrink-0 transition active:scale-95 cursor-pointer ${
+                      isFirst
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/25'
+                        : 'bg-slate-800 hover:bg-slate-900 text-white'
+                    }"
+                  >
+                    <i data-lucide="play" class="w-3.5 h-3.5 fill-current"></i>
+                    <span>Atender</span>
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      // Lista Em Atendimento
+      let attendingHtml = '';
+      if (state.attendingList.length === 0) {
+        attendingHtml = `
+          <div class="h-full flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+            <i data-lucide="clock" class="w-11 h-11 text-slate-300 mb-2.5"></i>
+            <p class="font-bold text-slate-600 text-sm sm:text-base">Nenhum atendimento ativo</p>
+            <p class="text-xs text-slate-400 max-w-xs mt-1">
+              Quando um cliente entrar na loja, toque em "Atender" na coluna da esquerda.
+            </p>
+          </div>
+        `;
+      } else {
+        attendingHtml = state.attendingList
+          .map((session) => {
+            const seller = getSellerById(session.sellerId);
+            if (!seller) return '';
+            const elapsed = formatDuration(session.startTime, state.now);
+            const startHour = new Date(session.startTime).toLocaleTimeString('pt-BR', {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+
+            return `
+              <div
+                class="rounded-xl p-2.5 sm:p-3 bg-gradient-to-r from-blue-50/80 via-blue-50/30 to-white border border-blue-200 flex items-center justify-between gap-2.5 shadow-xs"
+              >
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div
+                    class="w-9 h-9 rounded-xl ${seller.color} text-white font-extrabold text-sm flex items-center justify-center shrink-0 shadow-xs"
+                  >
+                    ${escapeHtml(seller.code)}
+                  </div>
+
+                  <div class="min-w-0 flex-1">
+                    <h3 class="font-extrabold text-slate-900 text-sm sm:text-[15px] leading-snug break-words">
+                      ${escapeHtml(seller.name)}
+                    </h3>
+                    <div class="flex items-center gap-2 mt-1 flex-wrap">
+                      <span
+                        data-timer-start="${session.startTime}"
+                        class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white font-mono font-bold text-[11px]"
+                      >
+                        <i data-lucide="clock" class="w-3 h-3"></i>
+                        <span class="timer-value">${elapsed}</span>
+                      </span>
+                      <span class="text-[11px] text-slate-500">Início ${startHour}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  onclick="handleOpenFinishModal('${session.sellerId}')"
+                  class="px-3 sm:px-3.5 py-2.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 font-extrabold text-xs sm:text-sm rounded-xl shadow-xs flex items-center gap-1.5 shrink-0 transition cursor-pointer"
+                >
+                  <i data-lucide="square" class="w-3.5 h-3.5 fill-current"></i>
+                  <span>Finalizar</span>
+                </button>
+              </div>
+            `;
+          })
+          .join('');
+      }
+
+      // Faixa de Pausados
+      let pausedSectionHtml = '';
+      if (state.pausedList.length > 0) {
+        const pausedCards = state.pausedList
+          .map((pauseItem) => {
+            const seller = getSellerById(pauseItem.sellerId);
+            if (!seller) return '';
+            const pauseElapsed = formatDuration(pauseItem.startTime, state.now);
+
+            return `
+              <div
+                class="flex items-center gap-3 px-3.5 py-2 bg-gradient-to-r from-amber-300 to-orange-300 border-2 border-amber-500 rounded-xl shadow-sm shrink-0"
+              >
+                <span
+                  class="w-8 h-8 rounded-lg ${seller.color} text-white font-extrabold text-xs flex items-center justify-center shadow-sm"
+                >
+                  ${escapeHtml(seller.code)}
+                </span>
+                <div>
+                  <div class="flex items-center gap-2">
+                    <span class="font-extrabold text-sm text-slate-950 leading-none">
+                      ${escapeHtml(seller.name)}
+                    </span>
+                    <span
+                      data-timer-start="${pauseItem.startTime}"
+                      class="px-2 py-0.5 rounded-md bg-amber-950/15 text-amber-950 font-mono font-bold text-xs timer-value"
+                    >
+                      ${pauseElapsed}
+                    </span>
+                  </div>
+                  <span class="text-[11px] font-bold text-amber-950 block mt-0.5">
+                    ${escapeHtml(pauseItem.reason)}
+                  </span>
+                </div>
+
+                <div class="flex items-center gap-1.5 pl-2 border-l border-amber-500/50">
+                  <button
+                    onclick="handleResumeFromPause('${pauseItem.sellerId}')"
+                    class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-lg shadow-sm transition cursor-pointer"
+                  >
+                    Voltar p/ Fila
+                  </button>
+                  <button
+                    onclick="handlePauseToOffline('${pauseItem.sellerId}')"
+                    title="Sair para Offline"
+                    class="p-1.5 bg-amber-950/10 hover:bg-red-600 hover:text-white text-amber-950 rounded-lg transition cursor-pointer"
+                  >
+                    <i data-lucide="user-minus" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        pausedSectionHtml = `
+          <section class="bg-amber-100/95 border-t-2 border-amber-300 px-4 sm:px-6 py-2.5 shrink-0">
+            <div class="flex items-center gap-2 mb-2">
+              <i data-lucide="coffee" class="w-4 h-4 text-amber-800"></i>
+              <span class="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                Em Pausa / Ausentes (${state.pausedList.length})
+              </span>
+            </div>
+            <div class="flex items-center gap-2.5 overflow-x-auto pb-1">
+              ${pausedCards}
+            </div>
+          </section>
+        `;
+      }
+
+      // Rodapé Offline
+      let offlineHtml = '';
+      if (offlineSellers.length === 0) {
+        offlineHtml = `
+          <span class="text-xs text-slate-500 italic py-1.5">
+            Todos os vendedores cadastrados já estão ativos no turno.
+          </span>
+        `;
+      } else {
+        offlineHtml = offlineSellers
+          .map(
+            (seller) => `
+            <button
+              onclick="handleEnterQueue('${seller.id}')"
+              class="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-800 hover:bg-emerald-600/20 hover:border-emerald-500/60 border border-slate-700 rounded-xl transition active:scale-95 shrink-0 cursor-pointer group"
+            >
+              <span
+                class="w-7 h-7 rounded-lg ${seller.color} text-white font-bold text-xs flex items-center justify-center"
+              >
+                ${escapeHtml(seller.code)}
+              </span>
+              <span class="font-bold text-sm text-slate-200 group-hover:text-white">
+                ${escapeHtml(seller.name)}
+              </span>
+              <span class="text-[10px] uppercase font-bold px-2 py-0.5 rounded bg-slate-700 group-hover:bg-emerald-600 text-slate-300 group-hover:text-white transition">
+                + Entrar
+              </span>
+            </button>
+          `
+          )
+          .join('');
+      }
+
+      return `
+        <div class="h-screen flex flex-col bg-slate-100 text-slate-900 overflow-hidden select-none">
+          <!-- CABEÇALHO SUPERIOR -->
+          <header class="bg-slate-900 text-white px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-md z-10">
+            <div class="flex items-center gap-3">
+              <div class="w-10 h-10 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center shadow">
+                <i data-lucide="store" class="w-5 h-5 text-white"></i>
+              </div>
+              <div>
+                <div class="flex items-center gap-2">
+                  <h1 class="font-extrabold text-base sm:text-lg tracking-tight leading-none">
+                    TurnFlow
+                  </h1>
+                  <span class="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 rounded-full">
+                    Loja Matriz
+                  </span>
+                </div>
+                <p id="live-header-clock" class="text-xs text-slate-400 mt-0.5 font-mono">${formattedClock}</p>
+              </div>
+            </div>
+
+            <!-- INDICADORES RÁPIDOS DO DIA -->
+            <div class="hidden md:flex items-center gap-4 bg-slate-800/90 px-4 py-1.5 rounded-2xl border border-slate-700/80">
+              <div class="flex items-center gap-2 pr-4 border-r border-slate-700">
+                <i data-lucide="users" class="w-4 h-4 text-blue-400"></i>
+                <div>
+                  <span class="text-[10px] uppercase text-slate-400 block leading-none">
+                    Atendimentos
+                  </span>
+                  <span class="font-bold text-sm">${stats.total}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 pr-4 border-r border-slate-700">
+                <i data-lucide="shopping-bag" class="w-4 h-4 text-emerald-400"></i>
+                <div>
+                  <span class="text-[10px] uppercase text-slate-400 block leading-none">
+                    Vendas
+                  </span>
+                  <span class="font-bold text-sm text-emerald-400">${stats.totalSalesCount}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-2 pr-4 border-r border-slate-700">
+                <i data-lucide="trending-up" class="w-4 h-4 text-amber-400"></i>
+                <div>
+                  <span class="text-[10px] uppercase text-slate-400 block leading-none">
+                    Conversão
+                  </span>
+                  <span class="font-bold text-sm text-amber-300">${stats.conversionRate}%</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-2">
+                <i data-lucide="award" class="w-4 h-4 text-purple-400"></i>
+                <div>
+                  <span class="text-[10px] uppercase text-slate-400 block leading-none">
+                    Ticket Médio
+                  </span>
+                  <span class="font-bold text-sm text-purple-300">
+                    ${formatCurrency(stats.averageTicket)}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- AÇÕES DO CABEÇALHO -->
+            <div class="flex items-center gap-2">
+              <button
+                onclick="handleOpenSettingsRequest()"
+                title="Configurações e Relatórios (Acesso Admin)"
+                class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 border border-slate-700 transition cursor-pointer"
+              >
+                <i data-lucide="settings" class="w-4 h-4 text-amber-400"></i>
+                <span>Configurações</span>
+              </button>
+
+              <button
+                onclick="state.showResetConfirm = true; render();"
+                title="Resetar fila e dados do dia"
+                class="p-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-xl border border-slate-700 transition cursor-pointer"
+              >
+                <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+              </button>
+
+              <button
+                onclick="state.isAuthenticated = false; render();"
+                title="Bloquear tela / Sair"
+                class="p-2 bg-slate-800 hover:bg-red-950/60 text-slate-300 hover:text-red-300 rounded-xl border border-slate-700 transition cursor-pointer"
+              >
+                <i data-lucide="log-out" class="w-4 h-4"></i>
+              </button>
+            </div>
+          </header>
+
+          <!-- ÁREA CENTRAL DIVIDIDA NA VERTICAL -->
+          <main class="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4 overflow-hidden">
+            <!-- COLUNA ESQUERDA: DISPONÍVEIS -->
+            <section class="bg-white rounded-2xl shadow-sm border border-slate-200/90 flex flex-col overflow-hidden">
+              <div class="px-4 py-3 bg-gradient-to-r from-emerald-50 via-teal-50/60 to-white border-b border-emerald-100 flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2.5">
+                  <div class="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+                    <i data-lucide="user-check" class="w-4 h-4"></i>
+                  </div>
+                  <div>
+                    <h2 class="font-extrabold text-slate-800 text-sm sm:text-base leading-tight">
+                      Disponíveis (Fila da Vez)
+                    </h2>
+                    <p class="text-[11px] text-slate-500">
+                      Ordem de chegada para atender o próximo cliente
+                    </p>
+                  </div>
+                </div>
+                <span class="px-2.5 py-0.5 bg-emerald-600 text-white font-extrabold text-xs sm:text-sm rounded-full shadow-sm">
+                  ${state.availableQueue.length}
+                </span>
+              </div>
+
+              <div class="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-2">
+                ${availableHtml}
+              </div>
+            </section>
+
+            <!-- COLUNA DIREITA: EM ATENDIMENTO -->
+            <section class="bg-white rounded-2xl shadow-sm border border-slate-200/90 flex flex-col overflow-hidden">
+              <div class="px-4 py-3 bg-gradient-to-r from-blue-50 via-indigo-50/60 to-white border-b border-blue-100 flex items-center justify-between shrink-0">
+                <div class="flex items-center gap-2.5">
+                  <div class="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+                    <i data-lucide="clock" class="w-4 h-4"></i>
+                  </div>
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <h2 class="font-extrabold text-slate-800 text-sm sm:text-base leading-tight">
+                        Em Atendimento
+                      </h2>
+                      ${
+                        state.attendingList.length > 0
+                          ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[9px] font-extrabold uppercase tracking-wider">
+                              <span class="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse"></span>
+                              Ao vivo
+                            </span>`
+                          : ''
+                      }
+                    </div>
+                    <p class="text-[11px] text-slate-500">
+                      Vendedores atendendo clientes neste momento
+                    </p>
+                  </div>
+                </div>
+                <span class="px-2.5 py-0.5 bg-blue-600 text-white font-extrabold text-xs sm:text-sm rounded-full shadow-sm">
+                  ${state.attendingList.length}
+                </span>
+              </div>
+
+              <div class="flex-1 overflow-y-auto p-2.5 sm:p-3 space-y-2">
+                ${attendingHtml}
+              </div>
+            </section>
+          </main>
+
+          <!-- FAIXA DE PAUSADOS -->
+          ${pausedSectionHtml}
+
+          <!-- RODAPÉ OFFLINE -->
+          <footer class="bg-slate-900 text-white border-t border-slate-800 px-4 sm:px-6 py-3 shrink-0">
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center gap-2">
+                <i data-lucide="user-minus" class="w-4 h-4 text-slate-400"></i>
+                <span class="text-xs font-extrabold uppercase tracking-wider text-slate-300">
+                  Vendedores Offline (${offlineSellers.length})
+                </span>
+              </div>
+              <span class="text-[11px] text-slate-400">
+                Toque no nome para entrar na fila da vez
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2.5 overflow-x-auto pb-1">
+              ${offlineHtml}
+            </div>
+          </footer>
+        </div>
+      `;
+    }
+
+    function renderModals() {
+      let modalsHtml = '';
+
+      // 1. MODAL DE PAUSA
+      if (state.pausingSellerId) {
+        const seller = getSellerById(state.pausingSellerId);
+        const reasonsButtons = state.pauseTypes
+          .map(
+            (reason) => `
+            <button
+              onclick="handleStartPause('${state.pausingSellerId}', '${escapeHtml(reason)}')"
+              class="w-full p-3.5 text-left rounded-xl border-2 border-slate-200 hover:border-amber-500 hover:bg-amber-50 font-bold text-slate-800 flex items-center justify-between transition cursor-pointer"
+            >
+              <span>${escapeHtml(reason)}</span>
+              <i data-lucide="arrow-right" class="w-4 h-4 text-amber-600"></i>
+            </button>
+          `
+          )
+          .join('');
+
+        modalsHtml += `
+          <div class="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-3xl w-full max-w-md shadow-2xl overflow-hidden">
+              <div class="bg-amber-500 text-slate-950 px-6 py-4 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <i data-lucide="coffee" class="w-6 h-6"></i>
+                  <div>
+                    <h3 class="font-extrabold text-lg leading-tight">Iniciar Pausa</h3>
+                    <p class="text-xs font-semibold text-amber-950">
+                      ${escapeHtml(seller?.name || '')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  onclick="state.pausingSellerId = null; render();"
+                  class="p-1.5 rounded-xl bg-amber-950/10 hover:bg-amber-950/20 cursor-pointer"
+                >
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+
+              <div class="p-5 space-y-2.5 max-h-[65vh] overflow-y-auto">
+                <p class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                  Selecione o motivo da ausência:
+                </p>
+                ${reasonsButtons}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // 2. MODAL DE FINALIZAR ATENDIMENTO
+      if (state.finishingSession) {
+        const seller = getSellerById(state.finishingSession.sellerId);
+        const elapsed = formatDuration(state.finishingSession.startTime, state.now);
+        const isDisabled =
+          !state.outcomeType || (state.outcomeType === 'LOSS' && !state.selectedLossReason);
+
+        let outcomeFieldsHtml = '';
+        if (state.outcomeType === 'SALE') {
+          outcomeFieldsHtml = `
+            <div class="p-4 bg-emerald-50/70 border border-emerald-200 rounded-2xl space-y-3">
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold uppercase text-emerald-900 mb-1">
+                    Valor da Venda (R$)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    value="${escapeHtml(state.saleValue)}"
+                    oninput="state.saleValue = this.value"
+                    placeholder="0,00"
+                    class="w-full px-3.5 py-2.5 bg-white border border-emerald-300 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold uppercase text-emerald-900 mb-1">
+                    Qtd. Peças
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    value="${escapeHtml(state.saleItems)}"
+                    oninput="state.saleItems = this.value"
+                    class="w-full px-3.5 py-2.5 bg-white border border-emerald-300 rounded-xl font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+              </div>
+            </div>
+          `;
+        } else if (state.outcomeType === 'LOSS') {
+          const lossBtns = [...state.lossReasons, 'Outro motivo']
+            .map(
+              (reason) => `
+              <button
+                type="button"
+                onclick="state.selectedLossReason = '${escapeHtml(reason)}'; render();"
+                class="w-full p-3 text-left rounded-xl border-2 text-sm font-bold transition cursor-pointer ${
+                  state.selectedLossReason === reason
+                    ? 'bg-rose-50 border-rose-600 text-rose-900'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                }"
+              >
+                ${escapeHtml(reason)}
+              </button>
+            `
+            )
+            .join('');
+
+          outcomeFieldsHtml = `
+            <div class="space-y-2 max-h-56 overflow-y-auto pr-1">
+              <label class="block text-xs font-bold uppercase text-slate-500">
+                Selecione o motivo da não venda:
+              </label>
+              ${lossBtns}
+              ${
+                state.selectedLossReason === 'Outro motivo'
+                  ? `<input
+                      type="text"
+                      value="${escapeHtml(state.customLossNote)}"
+                      oninput="state.customLossNote = this.value"
+                      placeholder="Descreva o motivo..."
+                      class="w-full px-3.5 py-2.5 border border-rose-300 rounded-xl text-sm font-medium mt-2"
+                    />`
+                  : ''
+              }
+            </div>
+          `;
+        }
+
+        modalsHtml += `
+          <div class="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden">
+              <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+                <div>
+                  <h3 class="text-lg font-extrabold">Finalizar Atendimento</h3>
+                  <p class="text-xs text-slate-400">
+                    ${escapeHtml(seller?.name || '')} • Duração:
+                    <strong data-timer-start="${state.finishingSession.startTime}" class="text-white font-mono timer-value">
+                      ${elapsed}
+                    </strong>
+                  </p>
+                </div>
+                <button
+                  onclick="state.finishingSession = null; render();"
+                  class="p-1.5 bg-slate-800 hover:bg-slate-700 rounded-xl cursor-pointer"
+                >
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+
+              <div class="p-6 space-y-5">
+                <div class="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onclick="state.outcomeType = 'SALE'; render();"
+                    class="p-4 rounded-2xl border-2 font-extrabold text-base flex flex-col items-center gap-2 transition cursor-pointer ${
+                      state.outcomeType === 'SALE'
+                        ? 'bg-emerald-50 border-emerald-600 text-emerald-800 shadow-md'
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-emerald-300'
+                    }"
+                  >
+                    <i data-lucide="check-circle-2" class="w-8 h-8 text-emerald-600"></i>
+                    <span>VENDEU</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onclick="state.outcomeType = 'LOSS'; render();"
+                    class="p-4 rounded-2xl border-2 font-extrabold text-base flex flex-col items-center gap-2 transition cursor-pointer ${
+                      state.outcomeType === 'LOSS'
+                        ? 'bg-rose-50 border-rose-600 text-rose-800 shadow-md'
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-rose-300'
+                    }"
+                  >
+                    <i data-lucide="x-circle" class="w-8 h-8 text-rose-600"></i>
+                    <span>NÃO VENDEU</span>
+                  </button>
+                </div>
+
+                ${outcomeFieldsHtml}
+
+                <button
+                  type="button"
+                  ${isDisabled ? 'disabled' : ''}
+                  onclick="handleConfirmFinish()"
+                  class="w-full py-4 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-extrabold text-base rounded-2xl shadow-lg transition cursor-pointer"
+                >
+                  Confirmar e Voltar para o Final da Fila
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      // 3. MODAL DE LOGIN ADMINISTRADOR
+      if (state.showAdminLoginModal) {
+        modalsHtml += `
+          <div class="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-3xl w-full max-w-md shadow-2xl overflow-hidden">
+              <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                  <i data-lucide="shield-check" class="w-6 h-6 text-amber-400"></i>
+                  <div>
+                    <h3 class="font-extrabold text-lg leading-tight">Acesso Restrito</h3>
+                    <p class="text-xs text-slate-400">Configurações & Relatórios Gerenciais</p>
+                  </div>
+                </div>
+                <button
+                  onclick="state.showAdminLoginModal = false; render();"
+                  class="p-1.5 bg-slate-800 hover:bg-slate-700 rounded-xl cursor-pointer"
+                >
+                  <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+              </div>
+
+              <form onsubmit="handleAdminLoginSubmit(event)" class="p-6 space-y-4">
+                <div>
+                  <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">
+                    Usuário Administrador
+                  </label>
+                  <input
+                    type="text"
+                    value="${escapeHtml(state.adminLoginInputUser)}"
+                    oninput="state.adminLoginInputUser = this.value"
+                    placeholder="admin"
+                    class="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                <div>
+                  <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">
+                    Senha Administrador
+                  </label>
+                  <input
+                    type="password"
+                    value="${escapeHtml(state.adminLoginInputPass)}"
+                    oninput="state.adminLoginInputPass = this.value"
+                    placeholder="••••••"
+                    class="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                </div>
+
+                ${
+                  state.adminLoginError
+                    ? `<p class="text-xs font-bold text-rose-600 bg-rose-50 p-2.5 rounded-xl border border-rose-200">
+                        ${escapeHtml(state.adminLoginError)}
+                      </p>`
+                    : ''
+                }
+
+                <button
+                  type="submit"
+                  class="w-full py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-xl transition cursor-pointer"
+                >
+                  Acessar Configurações
+                </button>
+
+                <p class="text-center text-[11px] text-slate-400">
+                  Padrão inicial: <strong>admin</strong> / <strong>admin123</strong>
+                </p>
+              </form>
+            </div>
+          </div>
+        `;
+      }
+
+      // 4. MODAL DE CONFIGURAÇÕES & RELATÓRIOS
+      if (state.showSettingsModal) {
+        modalsHtml += renderSettingsModal();
+      }
+
+      // 5. MODAL DE RESET DO DIA
+      if (state.showResetConfirm) {
+        modalsHtml += `
+          <div class="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+              <div class="flex items-center gap-3 text-amber-600">
+                <i data-lucide="trash-2" class="w-6 h-6"></i>
+                <h3 class="text-lg font-extrabold text-slate-900">Resetar Dia de Atendimento?</h3>
+              </div>
+              <p class="text-sm text-slate-600">
+                Isso irá limpar a fila atual, encerrar os atendimentos ativos e zerar os indicadores
+                de teste de hoje, retornando todos os vendedores para Offline.
+              </p>
+              <div class="flex justify-end gap-2 pt-2">
+                <button
+                  onclick="state.showResetConfirm = false; render();"
+                  class="px-4 py-2.5 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onclick="handleResetDay()"
+                  class="px-5 py-2.5 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+                >
+                  Sim, Resetar Tudo
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      return modalsHtml;
+    }
+
+    function renderSettingsModal() {
+      const stats = getStats();
+      const timerAnalytics = getTimerAnalytics();
+      let tabContentHtml = '';
+
+      if (state.settingsTab === 'reports') {
+        let subReportHtml = '';
+
+        if (state.reportTab === 'timers') {
+          const sellerRows = timerAnalytics.perSeller
+            .map((item) => {
+              let badgeClass = 'bg-slate-200 text-slate-600';
+              if (item.currentStatus === 'Em Atendimento') badgeClass = 'bg-blue-100 text-blue-800';
+              else if (item.currentStatus === 'Disponível') badgeClass = 'bg-emerald-100 text-emerald-800';
+              else if (item.currentStatus.startsWith('Pausa')) badgeClass = 'bg-amber-200 text-amber-950';
+
+              return `
+                <div class="p-4 bg-slate-50/90 border border-slate-200 rounded-2xl space-y-3">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2.5">
+                      <span class="w-9 h-9 rounded-xl ${item.seller.color} text-white font-extrabold text-sm flex items-center justify-center shadow-sm">
+                        ${escapeHtml(item.seller.code)}
+                      </span>
+                      <div>
+                        <h5 class="font-extrabold text-slate-900 text-base leading-tight">
+                          ${escapeHtml(item.seller.name)}
+                        </h5>
+                        <span class="text-xs text-slate-500">
+                          Jornada ativa: <strong>${formatSecondsHuman(item.totalLoggedSec)}</strong> •
+                          ${item.attendCount} atendimento(s) concluído(s)
+                        </span>
+                      </div>
+                    </div>
+                    <span class="px-3 py-1 rounded-full text-xs font-extrabold ${badgeClass}">
+                      ${escapeHtml(item.currentStatus)}
+                    </span>
+                  </div>
+
+                  <div class="w-full h-3 bg-slate-200 rounded-full overflow-hidden flex">
+                    ${item.attendPct > 0 ? `<div style="width: ${item.attendPct}%" class="bg-blue-600 h-full transition-all"></div>` : ''}
+                    ${item.availablePct > 0 ? `<div style="width: ${item.availablePct}%" class="bg-emerald-500 h-full transition-all"></div>` : ''}
+                    ${item.pausePct > 0 ? `<div style="width: ${item.pausePct}%" class="bg-amber-400 h-full transition-all"></div>` : ''}
+                  </div>
+
+                  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                    <div class="p-2.5 bg-white rounded-xl border border-blue-200">
+                      <span class="text-[10px] font-bold uppercase text-blue-600 block">TMA Geral</span>
+                      <span class="font-mono font-black text-sm text-slate-900">${formatSecondsHuman(item.tmaSec)}</span>
+                    </div>
+                    <div class="p-2.5 bg-white rounded-xl border border-slate-200">
+                      <span class="text-[10px] font-bold uppercase text-emerald-600 block">TMA c/ Venda</span>
+                      <span class="font-mono font-bold text-sm text-emerald-700">${formatSecondsHuman(item.tmaSalesSec)}</span>
+                    </div>
+                    <div class="p-2.5 bg-white rounded-xl border border-slate-200">
+                      <span class="text-[10px] font-bold uppercase text-rose-600 block">TMA s/ Venda</span>
+                      <span class="font-mono font-bold text-sm text-rose-700">${formatSecondsHuman(item.tmaLossSec)}</span>
+                    </div>
+                    <div class="p-2.5 bg-white rounded-xl border border-slate-200">
+                      <span class="text-[10px] font-bold uppercase text-indigo-600 block">Total Atendendo</span>
+                      <span class="font-mono font-bold text-sm text-slate-900">
+                        ${formatSecondsHuman(item.totalAttendSec)} <span class="text-[10px] text-slate-400">(${item.attendPct}%)</span>
+                      </span>
+                    </div>
+                    <div class="p-2.5 bg-white rounded-xl border border-emerald-200">
+                      <span class="text-[10px] font-bold uppercase text-emerald-700 block">Disponível p/ Vender</span>
+                      <span class="font-mono font-bold text-sm text-emerald-800">
+                        ${formatSecondsHuman(item.totalAvailableSec)} <span class="text-[10px] text-slate-400">(${item.availablePct}%)</span>
+                      </span>
+                    </div>
+                    <div class="p-2.5 bg-white rounded-xl border border-amber-200">
+                      <span class="text-[10px] font-bold uppercase text-amber-700 block">Tempo Ausente (${item.pauseCount}x)</span>
+                      <span class="font-mono font-bold text-sm text-amber-900">
+                        ${formatSecondsHuman(item.totalPauseSec)} <span class="text-[10px] text-slate-400">(${item.pausePct}%)</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              `;
+            })
+            .join('');
+
+          subReportHtml = `
+            <div class="space-y-5">
+              <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div class="p-4 bg-blue-50 border border-blue-200 rounded-2xl">
+                  <span class="text-[11px] font-extrabold text-blue-700 uppercase">TMA Geral da Loja</span>
+                  <p class="text-xl sm:text-2xl font-black text-blue-900 font-mono mt-1">${formatSecondsHuman(timerAnalytics.storeTmaSec)}</p>
+                  <span class="text-[11px] text-blue-600">Tempo médio por atendimento</span>
+                </div>
+                <div class="p-4 bg-indigo-50 border border-indigo-200 rounded-2xl">
+                  <span class="text-[11px] font-extrabold text-indigo-700 uppercase">Tempo Total Atendendo</span>
+                  <p class="text-xl sm:text-2xl font-black text-indigo-900 font-mono mt-1">${formatSecondsHuman(timerAnalytics.storeTotalAttendSec)}</p>
+                  <span class="text-[11px] text-indigo-600">Soma de todos os vendedores</span>
+                </div>
+                <div class="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl">
+                  <span class="text-[11px] font-extrabold text-emerald-700 uppercase">Tempo Disponível (Fila)</span>
+                  <p class="text-xl sm:text-2xl font-black text-emerald-900 font-mono mt-1">${formatSecondsHuman(timerAnalytics.storeTotalAvailableSec)}</p>
+                  <span class="text-[11px] text-emerald-600">Aguardando clientes no salão</span>
+                </div>
+                <div class="p-4 bg-amber-50 border border-amber-200 rounded-2xl">
+                  <span class="text-[11px] font-extrabold text-amber-800 uppercase">Tempo Total em Pausa</span>
+                  <p class="text-xl sm:text-2xl font-black text-amber-900 font-mono mt-1">${formatSecondsHuman(timerAnalytics.storeTotalPauseSec)}</p>
+                  <span class="text-[11px] text-amber-700">Ausências, almoço, estoque, etc.</span>
+                </div>
+              </div>
+
+              <div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h4 class="font-extrabold text-slate-800 text-sm uppercase tracking-wider flex items-center gap-2">
+                    <i data-lucide="clock" class="w-4 h-4 text-blue-600"></i>
+                    Raio-X de Tempo por Vendedor (Ao Vivo)
+                  </h4>
+                  <div class="flex items-center gap-3 text-[11px] font-bold">
+                    <span class="flex items-center gap-1 text-blue-700"><span class="w-2.5 h-2.5 rounded-sm bg-blue-600"></span> Atendendo</span>
+                    <span class="flex items-center gap-1 text-emerald-700"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500"></span> Disponível</span>
+                    <span class="flex items-center gap-1 text-amber-700"><span class="w-2.5 h-2.5 rounded-sm bg-amber-400"></span> Em Pausa</span>
+                  </div>
+                </div>
+                <div class="space-y-3">${sellerRows}</div>
+              </div>
+            </div>
+          `;
+        } else if (state.reportTab === 'pauses') {
+          const reasonGroupsHtml =
+            timerAnalytics.pauseByReason.length === 0
+              ? `<p class="text-sm text-slate-400 text-center py-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">Nenhuma pausa ou ausência registrada hoje.</p>`
+              : `<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  ${timerAnalytics.pauseByReason
+                    .map(
+                      (g) => `
+                    <div class="p-4 bg-amber-50/80 border border-amber-200 rounded-2xl flex items-center justify-between">
+                      <div>
+                        <span class="font-extrabold text-sm text-slate-900 block">${escapeHtml(g.reason)}</span>
+                        <span class="text-xs text-amber-800">${g.count} ocorrência(s)</span>
+                      </div>
+                      <span class="font-mono font-black text-base text-amber-950 bg-amber-200/80 px-2.5 py-1 rounded-xl">
+                        ${formatSecondsHuman(g.totalSec)}
+                      </span>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`;
+
+          const activePausesHtml = state.pausedList
+            .map((activeP) => {
+              const seller = getSellerById(activeP.sellerId);
+              const elapsed = Math.max(0, Math.floor((state.now - activeP.startTime) / 1000));
+              return `
+                <div class="p-3.5 rounded-xl border-2 border-amber-400 bg-amber-50 flex items-center justify-between gap-3 text-sm">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="font-extrabold text-slate-900">${escapeHtml(seller?.name || 'Vendedor')}</span>
+                      <span class="px-2 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-extrabold uppercase">Em andamento</span>
+                    </div>
+                    <p class="text-xs text-amber-900 font-semibold mt-0.5">
+                      Motivo: ${escapeHtml(activeP.reason)} • Início às
+                      ${new Date(activeP.startTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                    </p>
+                  </div>
+                  <span class="font-mono font-black text-amber-950 bg-amber-300 px-3 py-1 rounded-lg">
+                    ${formatSecondsHuman(elapsed)}
+                  </span>
+                </div>
+              `;
+            })
+            .join('');
+
+          const pastPausesHtml = state.pauseHistory
+            .map(
+              (item) => `
+              <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 text-sm">
+                <div>
+                  <span class="font-bold text-slate-900">${escapeHtml(item.sellerName)}</span>
+                  <p class="text-xs text-slate-600 mt-0.5">
+                    Motivo: <strong>${escapeHtml(item.reason)}</strong> •
+                    ${new Date(item.startTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} até
+                    ${new Date(item.endTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}
+                  </p>
+                </div>
+                <span class="font-mono font-bold text-slate-800 bg-slate-200/80 px-3 py-1 rounded-lg">
+                  ${formatSecondsHuman(item.durationSec)}
+                </span>
+              </div>
+            `
+            )
+            .join('');
+
+          subReportHtml = `
+            <div class="space-y-6">
+              <div>
+                <h4 class="font-extrabold text-slate-800 text-sm uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <i data-lucide="coffee" class="w-4 h-4 text-amber-600"></i>
+                  Tempo Acumulado por Motivo de Pausa / Ausência
+                </h4>
+                ${reasonGroupsHtml}
+              </div>
+
+              <div>
+                <h4 class="font-extrabold text-slate-800 text-sm uppercase tracking-wider mb-3">
+                  Histórico Completo de Pausas do Dia
+                </h4>
+                ${
+                  state.pausedList.length === 0 && state.pauseHistory.length === 0
+                    ? `<p class="text-sm text-slate-400 text-center py-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">Nenhum registro de pausa encontrado.</p>`
+                    : `<div class="space-y-2">${activePausesHtml}${pastPausesHtml}</div>`
+                }
+              </div>
+            </div>
+          `;
+        } else if (state.reportTab === 'sales') {
+          const sellerCards = state.allSellers
+            .map((seller) => {
+              const sellerHistory = state.history.filter((h) => h.sellerId === seller.id);
+              const sellerSales = sellerHistory.filter((h) => h.sold);
+              const conv =
+                sellerHistory.length > 0
+                  ? Math.round((sellerSales.length / sellerHistory.length) * 100)
+                  : 0;
+              const rev = sellerSales.reduce((a, b) => a + (b.value || 0), 0);
+
+              return `
+                <div class="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between">
+                  <div class="flex items-center gap-2.5">
+                    <span class="w-8 h-8 rounded-lg ${seller.color} text-white font-bold text-xs flex items-center justify-center">
+                      ${escapeHtml(seller.code)}
+                    </span>
+                    <div>
+                      <p class="font-bold text-sm text-slate-800">${escapeHtml(seller.name)}</p>
+                      <p class="text-xs text-slate-500">${sellerHistory.length} atend. • ${sellerSales.length} vendas (${conv}%)</p>
+                    </div>
+                  </div>
+                  <span class="font-bold text-sm text-emerald-700">${formatCurrency(rev)}</span>
+                </div>
+              `;
+            })
+            .join('');
+
+          const historyList =
+            state.history.length === 0
+              ? `<p class="text-sm text-slate-400 text-center py-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">Nenhum atendimento finalizado hoje ainda.</p>`
+              : `<div class="space-y-2">
+                  ${state.history
+                    .map(
+                      (item) => `
+                    <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 text-sm">
+                      <div>
+                        <span class="font-bold text-slate-900">${escapeHtml(item.sellerName)}</span>
+                        <span class="text-xs text-slate-500 ml-2 font-mono">(${formatSecondsHuman(item.durationSec)})</span>
+                        ${
+                          !item.sold
+                            ? `<p class="text-xs text-rose-600 font-medium mt-0.5">Motivo: ${escapeHtml(item.lossReason)}</p>`
+                            : ''
+                        }
+                      </div>
+                      <div class="text-right shrink-0">
+                        ${
+                          item.sold
+                            ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-xs">
+                                <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                                Venda ${item.value > 0 ? `• ${formatCurrency(item.value)}` : ''}
+                              </span>`
+                            : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold text-xs">
+                                <i data-lucide="x-circle" class="w-3.5 h-3.5"></i>
+                                Não Vendeu
+                              </span>`
+                        }
+                      </div>
+                    </div>
+                  `
+                    )
+                    .join('')}
+                </div>`;
+
+          subReportHtml = `
+            <div class="space-y-6">
+              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div class="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
+                  <span class="text-xs font-bold text-slate-500 uppercase">Total Atend.</span>
+                  <p class="text-2xl font-black text-slate-900 mt-1">${stats.total}</p>
+                </div>
+                <div class="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl">
+                  <span class="text-xs font-bold text-emerald-700 uppercase">Vendas</span>
+                  <p class="text-2xl font-black text-emerald-700 mt-1">${stats.totalSalesCount}</p>
+                </div>
+                <div class="p-4 bg-amber-50 border border-amber-200 rounded-2xl">
+                  <span class="text-xs font-bold text-amber-700 uppercase">Conversão</span>
+                  <p class="text-2xl font-black text-amber-700 mt-1">${stats.conversionRate}%</p>
+                </div>
+                <div class="p-4 bg-blue-50 border border-blue-200 rounded-2xl">
+                  <span class="text-xs font-bold text-blue-700 uppercase">Faturamento</span>
+                  <p class="text-xl font-black text-blue-700 mt-1 truncate">${formatCurrency(stats.totalRevenue)}</p>
+                </div>
+              </div>
+
+              <div>
+                <h4 class="font-extrabold text-slate-800 text-sm uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <i data-lucide="award" class="w-4 h-4 text-amber-500"></i>
+                  Desempenho Comercial por Vendedor
+                </h4>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">${sellerCards}</div>
+              </div>
+
+              <div>
+                <h4 class="font-extrabold text-slate-800 text-sm uppercase tracking-wider mb-3">
+                  Últimos Atendimentos Registrados
+                </h4>
+                ${historyList}
+              </div>
+            </div>
+          `;
+        }
+
+        tabContentHtml = `
+          <div class="space-y-5">
+            <div class="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-2xl w-fit">
+              <button
+                onclick="state.reportTab = 'timers'; render();"
+                class="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition cursor-pointer ${
+                  state.reportTab === 'timers'
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="clock" class="w-4 h-4"></i>
+                <span>Temporizadores & TMA</span>
+              </button>
+
+              <button
+                onclick="state.reportTab = 'pauses'; render();"
+                class="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition cursor-pointer ${
+                  state.reportTab === 'pauses'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="coffee" class="w-4 h-4"></i>
+                <span>Auditoria de Pausas (${state.pauseHistory.length + state.pausedList.length})</span>
+              </button>
+
+              <button
+                onclick="state.reportTab = 'sales'; render();"
+                class="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 transition cursor-pointer ${
+                  state.reportTab === 'sales'
+                    ? 'bg-emerald-600 text-white shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="trending-up" class="w-4 h-4"></i>
+                <span>Vendas & Conversão (${state.history.length})</span>
+              </button>
+            </div>
+            ${subReportHtml}
+          </div>
+        `;
+      } else if (state.settingsTab === 'sellers') {
+        const sellersListHtml = state.allSellers
+          .map((seller) => {
+            const isEditing = state.editingSellerId === seller.id;
+            return `
+              <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3 flex-1 min-w-0">
+                  <span class="w-9 h-9 rounded-lg ${seller.color} text-white font-bold text-sm flex items-center justify-center shrink-0">
+                    ${escapeHtml(seller.code)}
+                  </span>
+                  ${
+                    isEditing
+                      ? `<input
+                          type="text"
+                          value="${escapeHtml(state.editingSellerName)}"
+                          oninput="state.editingSellerName = this.value"
+                          onkeydown="if(event.key==='Enter') handleSaveEditSeller('${seller.id}'); if(event.key==='Escape') handleCancelEditSeller();"
+                          autofocus
+                          class="flex-1 px-3 py-2 bg-white border-2 border-blue-500 rounded-lg font-bold text-slate-900 focus:outline-none"
+                        />`
+                      : `<span class="font-bold text-slate-900 break-words">${escapeHtml(seller.name)}</span>`
+                  }
+                </div>
+
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${
+                    isEditing
+                      ? `
+                        <button
+                          type="button"
+                          onclick="handleSaveEditSeller('${seller.id}')"
+                          title="Salvar alteração"
+                          class="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg flex items-center gap-1 transition cursor-pointer"
+                        >
+                          <i data-lucide="check" class="w-4 h-4"></i>
+                          <span>Salvar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onclick="handleCancelEditSeller()"
+                          title="Cancelar edição"
+                          class="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                        >
+                          <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                      `
+                      : `
+                        <button
+                          type="button"
+                          onclick="handleStartEditSeller('${seller.id}')"
+                          title="Alterar nome do vendedor"
+                          class="p-2 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                        >
+                          <i data-lucide="pencil" class="w-4 h-4"></i>
+                        </button>
+                        <button
+                          type="button"
+                          onclick="handleRemoveSeller('${seller.id}')"
+                          title="Excluir vendedor"
+                          class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                        >
+                          <i data-lucide="trash-2" class="w-4 h-4"></i>
+                        </button>
+                      `
+                  }
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+        tabContentHtml = `
+          <div class="space-y-4">
+            <form onsubmit="handleAddSeller(event)" class="flex gap-2">
+              <input
+                type="text"
+                value="${escapeHtml(state.newSellerName)}"
+                oninput="state.newSellerName = this.value"
+                placeholder="Nome do novo vendedor..."
+                class="flex-1 px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+              <button
+                type="submit"
+                class="px-5 py-3 bg-blue-600 hover:bg-blue-700 text-white font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
+              >
+                <i data-lucide="plus" class="w-5 h-5"></i>
+                <span>Cadastrar</span>
+              </button>
+            </form>
+            <div class="space-y-2">${sellersListHtml}</div>
+          </div>
+        `;
+      } else if (state.settingsTab === 'pauses') {
+        const pausesListHtml = state.pauseTypes
+          .map(
+            (pauseName) => `
+            <div class="p-3.5 bg-amber-50/50 border border-amber-200 rounded-xl flex items-center justify-between">
+              <span class="font-bold text-slate-900">${escapeHtml(pauseName)}</span>
+              <button
+                onclick="handleRemovePauseType('${escapeHtml(pauseName)}')"
+                class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+              >
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            </div>
+          `
+          )
+          .join('');
+
+        tabContentHtml = `
+          <div class="space-y-4">
+            <form onsubmit="handleAddPauseType(event)" class="flex gap-2">
+              <input
+                type="text"
+                value="${escapeHtml(state.newPauseTypeInput)}"
+                oninput="state.newPauseTypeInput = this.value"
+                placeholder="Ex: Reunião, Treinamento, Estoque..."
+                class="flex-1 px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+              />
+              <button
+                type="submit"
+                class="px-5 py-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
+              >
+                <i data-lucide="plus" class="w-5 h-5"></i>
+                <span>Adicionar Pausa</span>
+              </button>
+            </form>
+            <div class="space-y-2">${pausesListHtml}</div>
+          </div>
+        `;
+      } else if (state.settingsTab === 'lossReasons') {
+        const lossListHtml = state.lossReasons
+          .map(
+            (reason) => `
+            <div class="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between">
+              <span class="font-bold text-slate-900">${escapeHtml(reason)}</span>
+              <button
+                onclick="handleRemoveLossReason('${escapeHtml(reason)}')"
+                class="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+              >
+                <i data-lucide="trash-2" class="w-4 h-4"></i>
+              </button>
+            </div>
+          `
+          )
+          .join('');
+
+        tabContentHtml = `
+          <div class="space-y-4">
+            <form onsubmit="handleAddLossReason(event)" class="flex gap-2">
+              <input
+                type="text"
+                value="${escapeHtml(state.newLossReasonInput)}"
+                oninput="state.newLossReasonInput = this.value"
+                placeholder="Novo motivo de não venda..."
+                class="flex-1 px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
+              <button
+                type="submit"
+                class="px-5 py-3 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
+              >
+                <i data-lucide="plus" class="w-5 h-5"></i>
+                <span>Adicionar Motivo</span>
+              </button>
+            </form>
+            <div class="space-y-2">${lossListHtml}</div>
+          </div>
+        `;
+      } else if (state.settingsTab === 'security') {
+        tabContentHtml = `
+          <form onsubmit="handleSaveAdminCredentials(event)" class="max-w-md space-y-4">
+            <div>
+              <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">
+                Novo Usuário Administrador
+              </label>
+              <input
+                type="text"
+                value="${escapeHtml(state.editAdminUser)}"
+                oninput="state.editAdminUser = this.value"
+                class="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
+              />
+            </div>
+            <div>
+              <label class="block text-xs font-bold uppercase text-slate-500 mb-1.5">
+                Nova Senha Administrador
+              </label>
+              <input
+                type="text"
+                value="${escapeHtml(state.editAdminPass)}"
+                oninput="state.editAdminPass = this.value"
+                class="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
+              />
+            </div>
+
+            ${
+              state.adminSavedFeedback
+                ? `<div class="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm font-bold">
+                    Credenciais de administrador atualizadas com sucesso!
+                  </div>`
+                : ''
+            }
+
+            <button
+              type="submit"
+              class="px-6 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl transition cursor-pointer"
+            >
+              Salvar Nova Senha Admin
+            </button>
+          </form>
+        `;
+      }
+
+      return `
+        <div class="fixed inset-0 bg-slate-950/75 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-4">
+          <div class="bg-white rounded-3xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+            <!-- Cabeçalho -->
+            <div class="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/30 flex items-center justify-center">
+                  <i data-lucide="settings" class="w-6 h-6 text-amber-400"></i>
+                </div>
+                <div>
+                  <h3 class="text-lg sm:text-xl font-extrabold leading-tight">
+                    TurnFlow • Painel Administrativo & Relatórios
+                  </h3>
+                  <p class="text-xs text-slate-400">
+                    Relatórios de temporizadores, cadastro de equipe, pausas e motivos
+                  </p>
+                </div>
+              </div>
+              <button
+                onclick="state.showSettingsModal = false; render();"
+                class="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm font-bold cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+
+            <!-- Abas -->
+            <div class="flex items-center gap-1.5 px-6 pt-3 bg-slate-100 border-b border-slate-200 overflow-x-auto shrink-0">
+              <button
+                onclick="state.settingsTab = 'reports'; render();"
+                class="px-4 py-2.5 rounded-t-xl font-bold text-xs sm:text-sm flex items-center gap-2 border-t border-x transition cursor-pointer shrink-0 ${
+                  state.settingsTab === 'reports'
+                    ? 'bg-white text-blue-700 border-slate-200 shadow-sm'
+                    : 'bg-transparent text-slate-600 border-transparent hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="bar-chart-3" class="w-4 h-4"></i>
+                <span>Relatórios & Tempos</span>
+              </button>
+
+              <button
+                onclick="state.settingsTab = 'sellers'; render();"
+                class="px-4 py-2.5 rounded-t-xl font-bold text-xs sm:text-sm flex items-center gap-2 border-t border-x transition cursor-pointer shrink-0 ${
+                  state.settingsTab === 'sellers'
+                    ? 'bg-white text-slate-900 border-slate-200 shadow-sm'
+                    : 'bg-transparent text-slate-600 border-transparent hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="users" class="w-4 h-4"></i>
+                <span>Vendedores (${state.allSellers.length})</span>
+              </button>
+
+              <button
+                onclick="state.settingsTab = 'pauses'; render();"
+                class="px-4 py-2.5 rounded-t-xl font-bold text-xs sm:text-sm flex items-center gap-2 border-t border-x transition cursor-pointer shrink-0 ${
+                  state.settingsTab === 'pauses'
+                    ? 'bg-white text-amber-800 border-slate-200 shadow-sm'
+                    : 'bg-transparent text-slate-600 border-transparent hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="coffee" class="w-4 h-4"></i>
+                <span>Tipos de Pausa (${state.pauseTypes.length})</span>
+              </button>
+
+              <button
+                onclick="state.settingsTab = 'lossReasons'; render();"
+                class="px-4 py-2.5 rounded-t-xl font-bold text-xs sm:text-sm flex items-center gap-2 border-t border-x transition cursor-pointer shrink-0 ${
+                  state.settingsTab === 'lossReasons'
+                    ? 'bg-white text-rose-800 border-slate-200 shadow-sm'
+                    : 'bg-transparent text-slate-600 border-transparent hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="x-circle" class="w-4 h-4"></i>
+                <span>Motivos Não Venda (${state.lossReasons.length})</span>
+              </button>
+
+              <button
+                onclick="state.settingsTab = 'security'; render();"
+                class="px-4 py-2.5 rounded-t-xl font-bold text-xs sm:text-sm flex items-center gap-2 border-t border-x transition cursor-pointer shrink-0 ${
+                  state.settingsTab === 'security'
+                    ? 'bg-white text-emerald-800 border-slate-200 shadow-sm'
+                    : 'bg-transparent text-slate-600 border-transparent hover:text-slate-900'
+                }"
+              >
+                <i data-lucide="shield-check" class="w-4 h-4"></i>
+                <span>Acesso Admin</span>
+              </button>
+            </div>
+
+            <!-- Conteúdo -->
+            <div class="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
+              ${tabContentHtml}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // MOTOR DE RENDERIZAÇÃO E RELÓGIO AO VIVO
+    // =========================================================================
+    function render() {
+      const appEl = document.getElementById('app');
+      if (!state.isAuthenticated) {
+        appEl.innerHTML = renderLoginScreen();
+      } else {
+        appEl.innerHTML = renderMainDashboard() + renderModals();
+      }
+      if (window.lucide) {
+        window.lucide.createIcons();
+      }
+    }
+
+    // Atualiza apenas os cronômetros na tela a cada 1 segundo sem perder foco de inputs
+    function tickClock() {
+      state.now = Date.now();
+      if (!state.isAuthenticated) return;
+
+      const clockEl = document.getElementById('live-header-clock');
+      if (clockEl) {
+        clockEl.textContent = new Date(state.now).toLocaleTimeString('pt-BR', {
+          hour: '2-digit',
+          minute: '2-digit',
+          second: '2-digit',
+        });
+      }
+
+      document.querySelectorAll('[data-timer-start]').forEach((el) => {
+        const startMs = Number(el.getAttribute('data-timer-start'));
+        if (!isNaN(startMs)) {
+          const valSpan = el.classList.contains('timer-value')
+            ? el
+            : el.querySelector('.timer-value');
+          if (valSpan) {
+            valSpan.textContent = formatDuration(startMs, state.now);
+          }
+        }
+      });
+
+      // Se a aba de relatórios estiver aberta, atualiza os totais ao vivo
+      if (state.showSettingsModal && state.settingsTab === 'reports') {
+        render();
+      }
+    }
+
+    // Inicialização
+    loadState();
+    render();
+    setInterval(tickClock, 1000);
+  </script>
+</body>
+</html>

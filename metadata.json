@@ -1,0 +1,6 @@
+{
+  "name": "TurnFlow",
+  "description": "Controle Inteligente de Fluxo de Atendimento para equipes de loja em tempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

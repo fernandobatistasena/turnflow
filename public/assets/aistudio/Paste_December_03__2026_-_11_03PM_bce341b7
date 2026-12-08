@@ -1,0 +1,1089 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+  Users,
+  UserCheck,
+  UserMinus,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Play,
+  Square,
+  LogOut,
+  BarChart3,
+  Plus,
+  RotateCcw,
+  Lock,
+  User,
+  TrendingUp,
+  ShoppingBag,
+  Award,
+  ArrowRight,
+  Store,
+  ChevronRight,
+  AlertCircle,
+  Sparkles,
+  Trash2
+} from 'lucide-react';
+
+// Dados iniciais dos vendedores para demonstração
+const INITIAL_SELLERS = [
+  { id: 'v1', name: 'Ana (Vendedora A)', shortName: 'Ana', code: 'A', color: 'bg-blue-600' },
+  { id: 'v2', name: 'Bruno (Vendedor B)', shortName: 'Bruno', code: 'B', color: 'bg-emerald-600' },
+  { id: 'v3', name: 'Carla (Vendedora C)', shortName: 'Carla', code: 'C', color: 'bg-purple-600' },
+  { id: 'v4', name: 'Diego (Vendedor D)', shortName: 'Diego', code: 'D', color: 'bg-amber-600' },
+  { id: 'v5', name: 'Elena (Vendedora E)', shortName: 'Elena', code: 'E', color: 'bg-rose-600' },
+];
+
+const LOSS_REASONS = [
+  'Preço / Condição de Pagamento',
+  'Sem numeração / Falta no Estoque',
+  'Só pesquisando / Olhando',
+  'Não gostou do modelo / Estilo',
+  'Troca / Devolução / Ajuste',
+  'Outro motivo',
+];
+
+const STORAGE_KEY = 'turnflow_pro_state_v1';
+
+// Formatador de tempo decorrido (mm:ss)
+function formatDuration(startTimeMs, nowMs) {
+  const diffSeconds = Math.max(0, Math.floor((nowMs - startTimeMs) / 1000));
+  const mins = Math.floor(diffSeconds / 60);
+  const secs = diffSeconds % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+// Formatador de moeda BRL
+function formatCurrency(value) {
+  return new Intl.NumberFormat('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  }).format(value || 0);
+}
+
+export default function App() {
+  // Estado de Autenticação
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [loginUser, setLoginUser] = useState('vendas');
+  const [loginPass, setLoginPass] = useState('123');
+  const [loginError, setLoginError] = useState('');
+
+  // Relógio em tempo real
+  const [now, setNow] = useState(Date.now());
+
+  // Estados principais da fila e vendedores
+  const [allSellers, setAllSellers] = useState(INITIAL_SELLERS);
+  const [availableQueue, setAvailableQueue] = useState([]); // Array de { sellerId, joinedAt }
+  const [attendingList, setAttendingList] = useState([]); // Array de { sellerId, startTime }
+  const [history, setHistory] = useState([]); // Histórico de atendimentos finalizados
+
+  // Estados de Modais
+  const [finishingSession, setFinishingSession] = useState(null); // { sellerId, startTime }
+  const [outcomeType, setOutcomeType] = useState(null); // 'SALE' | 'LOSS'
+  const [saleValue, setSaleValue] = useState('');
+  const [saleItems, setSaleItems] = useState('1');
+  const [selectedLossReason, setSelectedLossReason] = useState('');
+  const [customLossNote, setCustomLossNote] = useState('');
+
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [showAddSellerModal, setShowAddSellerModal] = useState(false);
+  const [newSellerName, setNewSellerName] = useState('');
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+
+  // Carregar estado do localStorage ao iniciar
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed.allSellers) setAllSellers(parsed.allSellers);
+        if (parsed.availableQueue) setAvailableQueue(parsed.availableQueue);
+        if (parsed.attendingList) setAttendingList(parsed.attendingList);
+        if (parsed.history) setHistory(parsed.history);
+      }
+    } catch (e) {
+      console.error('Erro ao carregar dados salvos:', e);
+    }
+  }, []);
+
+  // Salvar estado no localStorage sempre que mudar
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          allSellers,
+          availableQueue,
+          attendingList,
+          history,
+        })
+      );
+    } catch (e) {
+      console.error('Erro ao salvar dados:', e);
+    }
+  }, [allSellers, availableQueue, attendingList, history]);
+
+  // Atualizar relógio a cada 1 segundo
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  // Vendedores que estão offline (não estão na fila disponível nem em atendimento)
+  const offlineSellers = useMemo(() => {
+    const attendingIds = new Set(attendingList.map((a) => a.sellerId));
+    const availableIds = new Set(availableQueue.map((q) => q.sellerId));
+    return allSellers.filter((s) => !attendingIds.has(s.id) && !availableIds.has(s.id));
+  }, [allSellers, availableQueue, attendingList]);
+
+  // Indicadores calculados do dia
+  const stats = useMemo(() => {
+    const total = history.length;
+    const sales = history.filter((h) => h.sold);
+    const totalSalesCount = sales.length;
+    const totalRevenue = sales.reduce((acc, curr) => acc + (curr.value || 0), 0);
+    const conversionRate = total > 0 ? Math.round((totalSalesCount / total) * 100) : 0;
+    const averageTicket = totalSalesCount > 0 ? totalRevenue / totalSalesCount : 0;
+
+    return {
+      total,
+      totalSalesCount,
+      totalLossesCount: total - totalSalesCount,
+      totalRevenue,
+      conversionRate,
+      averageTicket,
+    };
+  }, [history]);
+
+  // Handlers de Login
+  const handleLogin = (e) => {
+    e.preventDefault();
+    if (loginUser.trim().toLowerCase() === 'vendas' && loginPass.trim() === '123') {
+      setIsAuthenticated(true);
+      setLoginError('');
+    } else {
+      setLoginError('Usuário ou senha inválidos. Utilize vendas / 123.');
+    }
+  };
+
+  // Colocar vendedor offline na fila de disponíveis (vai para o final da fila)
+  const handleEnterQueue = (sellerId) => {
+    if (!availableQueue.some((q) => q.sellerId === sellerId)) {
+      setAvailableQueue((prev) => [...prev, { sellerId, joinedAt: Date.now() }]);
+    }
+  };
+
+  // Remover vendedor da fila de disponíveis (volta para offline)
+  const handleGoOffline = (sellerId) => {
+    setAvailableQueue((prev) => prev.filter((q) => q.sellerId !== sellerId));
+  };
+
+  // Iniciar atendimento (sai da esquerda e vai para direita; demais sobem automaticamente)
+  const handleStartAttendance = (sellerId) => {
+    setAvailableQueue((prev) => prev.filter((q) => q.sellerId !== sellerId));
+    setAttendingList((prev) => [
+      ...prev,
+      {
+        sellerId,
+        startTime: Date.now(),
+      },
+    ]);
+  };
+
+  // Abrir modal para finalizar atendimento
+  const openFinishModal = (session) => {
+    setFinishingSession(session);
+    setOutcomeType(null);
+    setSaleValue('');
+    setSaleItems('1');
+    setSelectedLossReason('');
+    setCustomLossNote('');
+  };
+
+  // Confirmar finalização e retornar vendedor ao FINAL da fila disponível
+  const handleConfirmFinish = () => {
+    if (!finishingSession || !outcomeType) return;
+
+    const endTime = Date.now();
+    const durationSec = Math.max(1, Math.floor((endTime - finishingSession.startTime) / 1000));
+    const seller = allSellers.find((s) => s.id === finishingSession.sellerId);
+
+    const record = {
+      id: `att_${endTime}`,
+      sellerId: finishingSession.sellerId,
+      sellerName: seller ? seller.name : 'Vendedor',
+      startTime: finishingSession.startTime,
+      endTime,
+      durationSec,
+      sold: outcomeType === 'SALE',
+      value: outcomeType === 'SALE' ? parseFloat(saleValue.replace(',', '.')) || 0 : 0,
+      items: outcomeType === 'SALE' ? parseInt(saleItems, 10) || 1 : 0,
+      lossReason:
+        outcomeType === 'LOSS'
+          ? selectedLossReason === 'Outro motivo' && customLossNote.trim()
+            ? `Outro: ${customLossNote.trim()}`
+            : selectedLossReason || 'Não informado'
+          : null,
+    };
+
+    // 1. Grava no histórico
+    setHistory((prev) => [record, ...prev]);
+
+    // 2. Remove da lista "Em Atendimento"
+    setAttendingList((prev) => prev.filter((item) => item.sellerId !== finishingSession.sellerId));
+
+    // 3. Retorna o vendedor automaticamente para o FINAL da fila "Disponíveis"
+    setAvailableQueue((prev) => [
+      ...prev,
+      { sellerId: finishingSession.sellerId, joinedAt: endTime },
+    ]);
+
+    // 4. Fecha modal
+    setFinishingSession(null);
+  };
+
+  // Adicionar novo vendedor à equipe
+  const handleAddSeller = (e) => {
+    e.preventDefault();
+    const trimmed = newSellerName.trim();
+    if (!trimmed) return;
+
+    const colors = [
+      'bg-indigo-600',
+      'bg-teal-600',
+      'bg-cyan-600',
+      'bg-fuchsia-600',
+      'bg-orange-600',
+    ];
+    const nextLetter = String.fromCharCode(65 + allSellers.length);
+    const newSeller = {
+      id: `v_${Date.now()}`,
+      name: `${trimmed} (Vendedor ${nextLetter})`,
+      shortName: trimmed,
+      code: nextLetter,
+      color: colors[allSellers.length % colors.length],
+    };
+
+    setAllSellers((prev) => [...prev, newSeller]);
+    setNewSellerName('');
+    setShowAddSellerModal(false);
+  };
+
+  // Resetar dia para testes
+  const handleResetDay = () => {
+    setAvailableQueue([]);
+    setAttendingList([]);
+    setHistory([]);
+    setAllSellers(INITIAL_SELLERS);
+    localStorage.removeItem(STORAGE_KEY);
+    setShowResetConfirm(false);
+  };
+
+  const getSellerById = (id) => allSellers.find((s) => s.id === id);
+
+  // ============================================================================
+  // TELA 1: LOGIN DO TABLET
+  // ============================================================================
+  if (!isAuthenticated) {
+    return (
+      <div className="min-h-screen bg-slate-900 flex items-center justify-center p-4 sm:p-6 select-none">
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden border border-slate-200">
+          <div className="bg-gradient-to-br from-slate-900 via-blue-900 to-indigo-900 p-8 text-center text-white">
+            <div className="w-16 h-16 bg-blue-500/20 border border-blue-400/30 backdrop-blur-sm rounded-2xl flex items-center justify-center mx-auto mb-4 shadow-inner">
+              <Store className="w-9 h-9 text-blue-300" />
+            </div>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">TurnFlow</h1>
+            <p className="text-blue-200 text-sm mt-1">
+              Controle Inteligente de Fluxo de Atendimento
+            </p>
+          </div>
+
+          <form onSubmit={handleLogin} className="p-6 sm:p-8 space-y-5">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                Usuário do Terminal
+              </label>
+              <div className="relative">
+                <User className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={loginUser}
+                  onChange={(e) => setLoginUser(e.target.value)}
+                  className="w-full pl-12 pr-4 py-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-semibold text-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                  placeholder="vendas"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">
+                Senha de Acesso
+              </label>
+              <div className="relative">
+                <Lock className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  value={loginPass}
+                  onChange={(e) => setLoginPass(e.target.value)}
+                  className="w-full pl-12 pr-4 py-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-semibold text-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
+                  placeholder="•••"
+                />
+              </div>
+            </div>
+
+            {loginError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-red-700 text-sm font-medium flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              className="w-full py-4 bg-blue-600 hover:bg-blue-700 active:scale-[0.99] text-white font-bold text-lg rounded-xl shadow-lg shadow-blue-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <span>Entrar no Sistema</span>
+              <ArrowRight className="w-5 h-5" />
+            </button>
+
+            <div className="pt-2 text-center">
+              <span className="inline-block px-3 py-1.5 bg-slate-100 text-slate-500 rounded-lg text-xs font-medium">
+                Acesso padrão do tablet: <strong className="text-slate-700">vendas</strong> • Senha:{' '}
+                <strong className="text-slate-700">123</strong>
+              </span>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // TELA 2: PAINEL PRINCIPAL DO TABLET (DIVIDIDO EM 3 ÁREAS)
+  // ============================================================================
+  const formattedClock = new Date(now).toLocaleTimeString('pt-BR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+  return (
+    <div className="h-screen flex flex-col bg-slate-100 text-slate-900 overflow-hidden select-none">
+      {/* CABEÇALHO COMPACTO SUPERIOR */}
+      <header className="bg-slate-900 text-white px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 shadow-md z-10">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl flex items-center justify-center shadow">
+            <Store className="w-5 h-5 text-white" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h1 className="font-extrabold text-base sm:text-lg tracking-tight leading-none">
+                TurnFlow
+              </h1>
+              <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 rounded-full">
+                Loja Matriz
+              </span>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5 font-mono">{formattedClock}</p>
+          </div>
+        </div>
+
+        {/* INDICADORES RÁPIDOS DO DIA */}
+        <div className="hidden lg:flex items-center gap-4 bg-slate-800/90 px-4 py-1.5 rounded-2xl border border-slate-700/80">
+          <div className="flex items-center gap-2 pr-4 border-r border-slate-700">
+            <Users className="w-4 h-4 text-blue-400" />
+            <div>
+              <span className="text-[10px] uppercase text-slate-400 block leading-none">
+                Atendimentos
+              </span>
+              <span className="font-bold text-sm">{stats.total}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 pr-4 border-r border-slate-700">
+            <ShoppingBag className="w-4 h-4 text-emerald-400" />
+            <div>
+              <span className="text-[10px] uppercase text-slate-400 block leading-none">
+                Vendas
+              </span>
+              <span className="font-bold text-sm text-emerald-400">{stats.totalSalesCount}</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 pr-4 border-r border-slate-700">
+            <TrendingUp className="w-4 h-4 text-amber-400" />
+            <div>
+              <span className="text-[10px] uppercase text-slate-400 block leading-none">
+                Conversão
+              </span>
+              <span className="font-bold text-sm text-amber-300">{stats.conversionRate}%</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Award className="w-4 h-4 text-purple-400" />
+            <div>
+              <span className="text-[10px] uppercase text-slate-400 block leading-none">
+                Ticket Médio
+              </span>
+              <span className="font-bold text-sm text-purple-300">
+                {formatCurrency(stats.averageTicket)}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* AÇÕES DO CABEÇALHO */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowReportModal(true)}
+            className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-100 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 border border-slate-700 transition cursor-pointer"
+          >
+            <BarChart3 className="w-4 h-4 text-blue-400" />
+            <span>Resumo do Dia</span>
+          </button>
+
+          <button
+            onClick={() => setShowResetConfirm(true)}
+            title="Resetar fila e dados de teste"
+            className="p-2 bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white rounded-xl border border-slate-700 transition cursor-pointer"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+
+          <button
+            onClick={() => setIsAuthenticated(false)}
+            title="Bloquear tela / Sair"
+            className="p-2 bg-slate-800 hover:bg-red-950/60 text-slate-300 hover:text-red-300 rounded-xl border border-slate-700 transition cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* ÁREA CENTRAL DIVIDIDA NA VERTICAL: ESQUERDA (DISPONÍVEIS) vs DIREITA (EM ATENDIMENTO) */}
+      <main className="flex-1 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 p-3 sm:p-4 overflow-hidden">
+        {/* ==================================================================
+            COLUNA ESQUERDA: FILA DE DISPONÍVEIS ("NA VEZ")
+           ================================================================== */}
+        <section className="bg-white rounded-2xl shadow-sm border border-slate-200/90 flex flex-col overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-emerald-50 to-teal-50/50 border-b border-emerald-100 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-sm">
+                <UserCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="font-extrabold text-slate-800 text-base sm:text-lg leading-tight">
+                  Disponíveis (Fila da Vez)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Ordem de chegada para atender o próximo cliente
+                </p>
+              </div>
+            </div>
+            <span className="px-3 py-1 bg-emerald-600 text-white font-extrabold text-sm rounded-full shadow-sm">
+              {availableQueue.length}
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
+            {availableQueue.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <Users className="w-12 h-12 text-slate-300 mb-3" />
+                <p className="font-bold text-slate-600 text-base">Nenhum vendedor disponível</p>
+                <p className="text-xs sm:text-sm text-slate-400 max-w-xs mt-1">
+                  Toque em um vendedor no rodapé abaixo assim que ele chegar na loja.
+                </p>
+              </div>
+            ) : (
+              availableQueue.map((queueItem, index) => {
+                const seller = getSellerById(queueItem.sellerId);
+                if (!seller) return null;
+                const isFirst = index === 0;
+                const joinedHour = queueItem.joinedAt
+                  ? new Date(queueItem.joinedAt).toLocaleTimeString('pt-BR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : '';
+
+                return (
+                  <div
+                    key={seller.id}
+                    className={`relative rounded-2xl p-3.5 sm:p-4 transition-all border-2 flex items-center justify-between gap-3 ${
+                      isFirst
+                        ? 'bg-emerald-50/70 border-emerald-500 shadow-md shadow-emerald-500/10'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      {/* Posição na fila */}
+                      <div
+                        className={`w-11 h-11 rounded-xl flex flex-col items-center justify-center font-black shrink-0 ${
+                          isFirst
+                            ? 'bg-emerald-600 text-white shadow'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        <span className="text-base leading-none">#{index + 1}</span>
+                        <span className="text-[9px] uppercase tracking-wider opacity-80">vez</span>
+                      </div>
+
+                      {/* Avatar + Nome */}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-0.5">
+                          {isFirst && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600 text-white text-[10px] font-extrabold uppercase tracking-wider">
+                              <Sparkles className="w-3 h-3" /> Próximo
+                            </span>
+                          )}
+                          {joinedHour && (
+                            <span className="text-[11px] font-mono text-slate-400">
+                              Na fila desde {joinedHour}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="font-bold text-slate-900 text-base sm:text-lg truncate">
+                          {seller.name}
+                        </h3>
+                        <button
+                          onClick={() => handleGoOffline(seller.id)}
+                          className="text-xs text-slate-400 hover:text-red-600 font-medium flex items-center gap-1 mt-0.5 transition cursor-pointer"
+                        >
+                          <UserMinus className="w-3.5 h-3.5" />
+                          <span>Sair da fila (Offline)</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Botão Iniciar Atendimento */}
+                    <button
+                      onClick={() => handleStartAttendance(seller.id)}
+                      className={`px-4 sm:px-5 py-3.5 rounded-xl font-bold text-sm sm:text-base flex items-center gap-2 shrink-0 transition active:scale-95 cursor-pointer ${
+                        isFirst
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/25'
+                          : 'bg-slate-800 hover:bg-slate-900 text-white'
+                      }`}
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>Iniciar Atendimento</span>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+
+        {/* ==================================================================
+            COLUNA DIREITA: EM ATENDIMENTO NO SALÃO
+           ================================================================== */}
+        <section className="bg-white rounded-2xl shadow-sm border border-slate-200/90 flex flex-col overflow-hidden">
+          <div className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-blue-50 to-indigo-50/50 border-b border-blue-100 flex items-center justify-between shrink-0">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-sm">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-extrabold text-slate-800 text-base sm:text-lg leading-tight">
+                    Em Atendimento
+                  </h2>
+                  {attendingList.length > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-100 text-blue-700 text-[10px] font-extrabold uppercase tracking-wider">
+                      <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
+                      Ativo
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500">
+                  Vendedores atendendo clientes neste momento
+                </p>
+              </div>
+            </div>
+            <span className="px-3 py-1 bg-blue-600 text-white font-extrabold text-sm rounded-full shadow-sm">
+              {attendingList.length}
+            </span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
+            {attendingList.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center p-6 border-2 border-dashed border-slate-200 rounded-2xl bg-slate-50/50">
+                <Clock className="w-12 h-12 text-slate-300 mb-3" />
+                <p className="font-bold text-slate-600 text-base">Nenhum atendimento ativo</p>
+                <p className="text-xs sm:text-sm text-slate-400 max-w-xs mt-1">
+                  Quando um cliente entrar na loja, clique em "Iniciar Atendimento" na coluna da
+                  esquerda.
+                </p>
+              </div>
+            ) : (
+              attendingList.map((session) => {
+                const seller = getSellerById(session.sellerId);
+                if (!seller) return null;
+                const elapsed = formatDuration(session.startTime, now);
+                const startHour = new Date(session.startTime).toLocaleTimeString('pt-BR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+
+                return (
+                  <div
+                    key={session.sellerId}
+                    className="rounded-2xl p-3.5 sm:p-4 bg-blue-50/50 border-2 border-blue-200 flex items-center justify-between gap-3 shadow-sm"
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div
+                        className={`w-12 h-12 rounded-xl ${seller.color} text-white font-extrabold text-lg flex items-center justify-center shrink-0 shadow`}
+                      >
+                        {seller.code}
+                      </div>
+
+                      <div className="min-w-0">
+                        <h3 className="font-bold text-slate-900 text-base sm:text-lg truncate">
+                          {seller.name}
+                        </h3>
+                        <div className="flex items-center gap-3 mt-1">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-blue-600 text-white font-mono font-bold text-xs sm:text-sm">
+                            <Clock className="w-3.5 h-3.5" />
+                            {elapsed}
+                          </span>
+                          <span className="text-xs text-slate-500">Início às {startHour}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={() => openFinishModal(session)}
+                      className="px-4 sm:px-5 py-3.5 bg-amber-500 hover:bg-amber-600 active:scale-95 text-slate-950 font-extrabold text-sm sm:text-base rounded-xl shadow-md shadow-amber-500/20 flex items-center gap-2 shrink-0 transition cursor-pointer"
+                    >
+                      <Square className="w-4 h-4 fill-current" />
+                      <span>Finalizar Atendimento</span>
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
+      </main>
+
+      {/* ====================================================================
+          RODAPÉ FIXO: VENDEDORES OFFLINE (TOQUE PARA ENTRAR NA FILA)
+         ==================================================================== */}
+      <footer className="bg-white border-t-2 border-slate-200 px-4 sm:px-6 py-3 shrink-0 shadow-[0_-4px_15px_rgba(0,0,0,0.04)]">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+            <h3 className="text-xs sm:text-sm font-extrabold uppercase tracking-wider text-slate-600">
+              Vendedores Offline ({offlineSellers.length})
+            </h3>
+            <span className="hidden sm:inline text-xs text-slate-400">
+              — Toque no vendedor para entrar na fila da vez
+            </span>
+          </div>
+
+          <button
+            onClick={() => setShowAddSellerModal(true)}
+            className="text-xs font-bold text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 px-3 py-1.5 rounded-lg flex items-center gap-1 transition cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Novo Vendedor</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2.5 overflow-x-auto pb-1">
+          {offlineSellers.length === 0 ? (
+            <p className="text-xs text-slate-400 py-2 italic">
+              Todos os vendedores cadastrados já estão na fila ou em atendimento.
+            </p>
+          ) : (
+            offlineSellers.map((seller) => (
+              <button
+                key={seller.id}
+                onClick={() => handleEnterQueue(seller.id)}
+                className="group flex items-center gap-2.5 pl-2.5 pr-4 py-2 bg-slate-100 hover:bg-emerald-600 text-slate-700 hover:text-white border border-slate-300 hover:border-emerald-600 rounded-xl transition-all active:scale-95 shrink-0 cursor-pointer"
+              >
+                <span
+                  className={`w-8 h-8 rounded-lg ${seller.color} text-white font-bold text-sm flex items-center justify-center shadow-sm`}
+                >
+                  {seller.code}
+                </span>
+                <div className="text-left">
+                  <span className="font-bold text-sm block leading-tight">{seller.name}</span>
+                  <span className="text-[10px] text-slate-400 group-hover:text-emerald-100 flex items-center gap-0.5">
+                    Entrar na fila <ChevronRight className="w-3 h-3" />
+                  </span>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </footer>
+
+      {/* ====================================================================
+          MODAL 1: FINALIZAÇÃO DE ATENDIMENTO (VENDEU OU NÃO VENDEU)
+         ==================================================================== */}
+      {finishingSession && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <span className="text-xs uppercase tracking-wider text-slate-400 font-bold">
+                  Encerrar Atendimento
+                </span>
+                <h3 className="text-xl font-extrabold">
+                  {getSellerById(finishingSession.sellerId)?.name}
+                </h3>
+              </div>
+              <div className="text-right">
+                <span className="text-xs text-slate-400 block">Duração</span>
+                <span className="font-mono font-bold text-amber-400 text-lg">
+                  {formatDuration(finishingSession.startTime, now)}
+                </span>
+              </div>
+            </div>
+
+            <div className="p-6 space-y-5">
+              <div>
+                <p className="text-center font-extrabold text-slate-800 text-lg mb-3">
+                  O atendimento resultou em venda?
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setOutcomeType('SALE')}
+                    className={`py-4 px-4 rounded-2xl border-2 font-extrabold text-base sm:text-lg flex flex-col items-center justify-center gap-1.5 transition cursor-pointer ${
+                      outcomeType === 'SALE'
+                        ? 'bg-emerald-600 border-emerald-600 text-white shadow-lg shadow-emerald-600/30'
+                        : 'bg-emerald-50/60 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-8 h-8" />
+                    <span>SIM, VENDEU!</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setOutcomeType('LOSS')}
+                    className={`py-4 px-4 rounded-2xl border-2 font-extrabold text-base sm:text-lg flex flex-col items-center justify-center gap-1.5 transition cursor-pointer ${
+                      outcomeType === 'LOSS'
+                        ? 'bg-rose-600 border-rose-600 text-white shadow-lg shadow-rose-600/30'
+                        : 'bg-rose-50/60 border-rose-200 text-rose-800 hover:bg-rose-100'
+                    }`}
+                  >
+                    <XCircle className="w-8 h-8" />
+                    <span>NÃO VENDEU</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* CAMPOS SE VENDEU */}
+              {outcomeType === 'SALE' && (
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-900 uppercase mb-1">
+                        Valor da Venda (R$) - Opcional
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        placeholder="0,00"
+                        value={saleValue}
+                        onChange={(e) => setSaleValue(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-white border border-emerald-300 rounded-xl font-bold text-slate-900 text-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-bold text-emerald-900 uppercase mb-1">
+                        Qtd. Peças / Itens
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        value={saleItems}
+                        onChange={(e) => setSaleItems(e.target.value)}
+                        className="w-full px-3.5 py-2.5 bg-white border border-emerald-300 rounded-xl font-bold text-slate-900 text-lg focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* CAMPOS SE NÃO VENDEU */}
+              {outcomeType === 'LOSS' && (
+                <div className="p-4 bg-rose-50/70 border border-rose-200 rounded-2xl space-y-3">
+                  <label className="block text-xs font-extrabold text-rose-900 uppercase">
+                    Selecione o principal motivo da não venda:
+                  </label>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {LOSS_REASONS.map((reason) => (
+                      <button
+                        key={reason}
+                        type="button"
+                        onClick={() => setSelectedLossReason(reason)}
+                        className={`p-3 rounded-xl text-left text-xs sm:text-sm font-bold border transition cursor-pointer ${
+                          selectedLossReason === reason
+                            ? 'bg-rose-600 text-white border-rose-600 shadow'
+                            : 'bg-white text-slate-700 border-rose-200 hover:border-rose-400'
+                        }`}
+                      >
+                        {reason}
+                      </button>
+                    ))}
+                  </div>
+
+                  {selectedLossReason === 'Outro motivo' && (
+                    <input
+                      type="text"
+                      placeholder="Descreva rapidamente o motivo..."
+                      value={customLossNote}
+                      onChange={(e) => setCustomLossNote(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-white border border-rose-300 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-rose-500"
+                    />
+                  )}
+                </div>
+              )}
+
+              {/* BOTÕES DE RODAPÉ DO MODAL */}
+              <div className="flex items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setFinishingSession(null)}
+                  className="px-5 py-3 rounded-xl font-bold text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    !outcomeType || (outcomeType === 'LOSS' && !selectedLossReason)
+                  }
+                  onClick={handleConfirmFinish}
+                  className="px-6 py-3.5 rounded-xl font-extrabold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-40 disabled:pointer-events-none shadow-lg shadow-blue-600/25 transition cursor-pointer"
+                >
+                  Confirmar e Voltar para Fila
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          MODAL 2: RESUMO E HISTÓRICO DO DIA
+         ==================================================================== */}
+      {showReportModal && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-3xl max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="bg-slate-900 text-white px-6 py-4 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <BarChart3 className="w-6 h-6 text-blue-400" />
+                <h3 className="text-lg sm:text-xl font-extrabold">
+                  TurnFlow • Relatório de Fluxo e Conversão
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowReportModal(false)}
+                className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-sm font-bold cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-6">
+              {/* Cards de Métricas */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
+                  <span className="text-xs font-bold text-slate-500 uppercase">Total Atend.</span>
+                  <p className="text-2xl font-black text-slate-900 mt-1">{stats.total}</p>
+                </div>
+                <div className="p-4 bg-emerald-50 border border-emerald-200 rounded-2xl">
+                  <span className="text-xs font-bold text-emerald-700 uppercase">Vendas</span>
+                  <p className="text-2xl font-black text-emerald-700 mt-1">
+                    {stats.totalSalesCount}
+                  </p>
+                </div>
+                <div className="p-4 bg-amber-50 border border-amber-200 rounded-2xl">
+                  <span className="text-xs font-bold text-amber-700 uppercase">Conversão</span>
+                  <p className="text-2xl font-black text-amber-700 mt-1">
+                    {stats.conversionRate}%
+                  </p>
+                </div>
+                <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl">
+                  <span className="text-xs font-bold text-blue-700 uppercase">Faturamento</span>
+                  <p className="text-xl font-black text-blue-700 mt-1 truncate">
+                    {formatCurrency(stats.totalRevenue)}
+                  </p>
+                </div>
+              </div>
+
+              {/* Desempenho por Vendedor */}
+              <div>
+                <h4 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <Award className="w-4 h-4 text-amber-500" />
+                  Desempenho por Vendedor
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {allSellers.map((seller) => {
+                    const sellerHistory = history.filter((h) => h.sellerId === seller.id);
+                    const sellerSales = sellerHistory.filter((h) => h.sold);
+                    const conv =
+                      sellerHistory.length > 0
+                        ? Math.round((sellerSales.length / sellerHistory.length) * 100)
+                        : 0;
+                    const rev = sellerSales.reduce((a, b) => a + (b.value || 0), 0);
+
+                    return (
+                      <div
+                        key={seller.id}
+                        className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between"
+                      >
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`w-8 h-8 rounded-lg ${seller.color} text-white font-bold text-xs flex items-center justify-center`}
+                          >
+                            {seller.code}
+                          </span>
+                          <div>
+                            <p className="font-bold text-sm text-slate-800">{seller.name}</p>
+                            <p className="text-xs text-slate-500">
+                              {sellerHistory.length} atend. • {sellerSales.length} vendas ({conv}%)
+                            </p>
+                          </div>
+                        </div>
+                        <span className="font-bold text-sm text-emerald-700">
+                          {formatCurrency(rev)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Histórico Cronológico */}
+              <div>
+                <h4 className="font-extrabold text-slate-800 text-sm uppercase tracking-wider mb-3">
+                  Últimos Atendimentos Registrados
+                </h4>
+                {history.length === 0 ? (
+                  <p className="text-sm text-slate-400 text-center py-6 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                    Nenhum atendimento finalizado hoje ainda.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {history.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-3 text-sm"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-900">{item.sellerName}</span>
+                          <span className="text-xs text-slate-500 ml-2">
+                            ({Math.floor(item.durationSec / 60)}m {item.durationSec % 60}s)
+                          </span>
+                          {!item.sold && (
+                            <p className="text-xs text-rose-600 font-medium mt-0.5">
+                              Motivo: {item.lossReason}
+                            </p>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0">
+                          {item.sold ? (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-xs">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Venda {item.value > 0 ? `• ${formatCurrency(item.value)}` : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold text-xs">
+                              <XCircle className="w-3.5 h-3.5" />
+                              Não Vendeu
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ====================================================================
+          MODAL 3: ADICIONAR NOVO VENDEDOR
+         ==================================================================== */}
+      {showAddSellerModal && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleAddSeller}
+            className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4"
+          >
+            <h3 className="text-lg font-extrabold text-slate-900">Cadastrar Novo Vendedor</h3>
+            <div>
+              <label className="block text-xs font-bold text-slate-500 uppercase mb-1.5">
+                Nome do Vendedor(a)
+              </label>
+              <input
+                type="text"
+                autoFocus
+                required
+                placeholder="Ex: Fernanda"
+                value={newSellerName}
+                onChange={(e) => setNewSellerName(e.target.value)}
+                className="w-full px-4 py-3 border border-slate-300 rounded-xl font-semibold focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAddSellerModal(false)}
+                className="px-4 py-2.5 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-xl font-bold bg-blue-600 hover:bg-blue-700 text-white cursor-pointer"
+              >
+                Adicionar à Equipe
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ====================================================================
+          MODAL 4: CONFIRMAÇÃO DE RESET DO DIA
+         ==================================================================== */}
+      {showResetConfirm && (
+        <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-amber-600">
+              <Trash2 className="w-6 h-6" />
+              <h3 className="text-lg font-extrabold text-slate-900">Resetar Dia de Atendimento?</h3>
+            </div>
+            <p className="text-sm text-slate-600">
+              Isso irá limpar a fila atual, encerrar os atendimentos ativos e zerar os indicadores
+              de teste de hoje, retornando todos os vendedores para Offline.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setShowResetConfirm(false)}
+                className="px-4 py-2.5 rounded-xl font-bold text-slate-600 hover:bg-slate-100 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleResetDay}
+                className="px-5 py-2.5 rounded-xl font-bold bg-rose-600 hover:bg-rose-700 text-white cursor-pointer"
+              >
+                Sim, Resetar Tudo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
