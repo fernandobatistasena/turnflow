@@ -27,6 +27,7 @@ import {
   INITIAL_LOSS_REASONS,
   INITIAL_PAUSE_TYPES,
   INITIAL_SELLERS,
+  LOGO_URL,
   SELLER_BADGE_COLORS,
   STORAGE_KEY,
 } from './constants';
@@ -510,7 +511,7 @@ export default function App() {
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl overflow-hidden border border-emerald-400/40 bg-gradient-to-br from-blue-600 to-emerald-500 shadow-md shrink-0">
             <img
-              src="/assets/aistudio/05_b2f866d7.jpeg"
+              src={LOGO_URL}
               alt="TurnFlow"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover object-top"

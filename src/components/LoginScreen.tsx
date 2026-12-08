@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { AlertCircle, ArrowRight, Lock, User } from 'lucide-react';
+import { LOGO_URL } from '../constants';
 
 interface LoginScreenProps {
   onSuccess: () => void;
 }
-
-const LOGO_URL = '/assets/aistudio/05_b2f866d7.jpeg';
 
 export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [loginUser, setLoginUser] = useState('vendas');

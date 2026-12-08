@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: '/turnflow/',
+    base: process.env.GITHUB_ACTIONS === 'true' ? './' : '/',
     plugins: [
       react(),
       tailwindcss(),

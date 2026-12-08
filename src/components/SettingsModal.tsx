@@ -15,6 +15,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { LOGO_URL } from '../constants';
 import {
   AdminCredentials,
   AttendanceRecord,
@@ -148,7 +149,7 @@ export function SettingsModal({
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl overflow-hidden border border-emerald-400/40 bg-gradient-to-br from-blue-600 to-emerald-500 shrink-0 shadow-sm">
               <img
-                src="/assets/aistudio/05_b2f866d7.jpeg"
+                src={LOGO_URL}
                 alt="TurnFlow"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover object-top"
