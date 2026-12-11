@@ -4,6 +4,14 @@ export interface Seller {
   shortName: string;
   code: string;
   color: string;
+  orderIndex?: number;
+}
+
+export interface StoreMember {
+  uid: string;
+  storeId: string;
+  role: 'operator' | 'manager';
+  addedBy: string;
 }
 
 export interface QueueItem {

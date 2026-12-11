@@ -1,16 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   BarChart3,
   Check,
   CheckCircle2,
   Clock,
+  Cloud,
   Coffee,
+  Copy,
   Pencil,
   Plus,
   ShieldCheck,
   Trash2,
   TrendingUp,
+  UserPlus,
   Users,
   X,
   XCircle,
@@ -23,11 +26,13 @@ import {
   PausedSession,
   PauseRecord,
   Seller,
+  StoreMember,
   TimerAnalytics,
 } from '../types';
 import { formatCurrency, formatSecondsHuman, formatTimeShort } from '../utils/format';
+import { BLUEPRINT_LIMITS, isValidEntityId } from '../utils/validation';
 
-type SettingsTab = 'reports' | 'sellers' | 'pauses' | 'lossReasons' | 'security';
+type SettingsTab = 'reports' | 'sellers' | 'pauses' | 'lossReasons' | 'security' | 'cloud';
 type ReportTab = 'timers' | 'pauses' | 'sales';
 
 interface SettingsModalProps {
@@ -41,6 +46,12 @@ interface SettingsModalProps {
   pauseTypes: string[];
   lossReasons: string[];
   adminCreds: AdminCredentials;
+  storeId: string;
+  storeName: string;
+  userUid: string;
+  userEmail: string;
+  isStoreOwner: boolean;
+  storeMembers: StoreMember[];
   onClose: () => void;
   onAddSeller: (name: string) => void;
   onEditSeller: (sellerId: string, newName: string) => void;
@@ -50,6 +61,10 @@ interface SettingsModalProps {
   onAddLossReason: (reason: string) => void;
   onRemoveLossReason: (reason: string) => void;
   onUpdateAdminCreds: (creds: AdminCredentials) => void;
+  onUpdateStoreName: (name: string) => void;
+  onAddStoreMember: (memberUid: string) => Promise<void>;
+  onRemoveStoreMember: (memberUid: string) => Promise<void>;
+  onSwitchStore: (targetStoreId: string) => Promise<void>;
 }
 
 export function SettingsModal({
@@ -63,6 +78,12 @@ export function SettingsModal({
   pauseTypes,
   lossReasons,
   adminCreds,
+  storeId,
+  storeName,
+  userUid,
+  userEmail,
+  isStoreOwner,
+  storeMembers,
   onClose,
   onAddSeller,
   onEditSeller,
@@ -72,6 +93,10 @@ export function SettingsModal({
   onAddLossReason,
   onRemoveLossReason,
   onUpdateAdminCreds,
+  onUpdateStoreName,
+  onAddStoreMember,
+  onRemoveStoreMember,
+  onSwitchStore,
 }: SettingsModalProps) {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('reports');
   const [reportTab, setReportTab] = useState<ReportTab>('timers');
@@ -90,7 +115,35 @@ export function SettingsModal({
   const [editAdminPass, setEditAdminPass] = useState(adminCreds.pass);
   const [adminSavedFeedback, setAdminSavedFeedback] = useState(false);
 
+  // Cloud & devices tab state
+  const [editStoreName, setEditStoreName] = useState(storeName);
+  const [storeNameSaved, setStoreNameSaved] = useState(false);
+  const [newMemberUid, setNewMemberUid] = useState('');
+  const [targetStoreInput, setTargetStoreInput] = useState('');
+  const [cloudFeedback, setCloudFeedback] = useState('');
+  const [cloudError, setCloudError] = useState('');
+  const [copiedKey, setCopiedKey] = useState<'store' | 'uid' | null>(null);
+
+  useEffect(() => {
+    setEditAdminUser(adminCreds.user);
+    setEditAdminPass(adminCreds.pass);
+  }, [adminCreds.user, adminCreds.pass]);
+
+  useEffect(() => {
+    setEditStoreName(storeName);
+  }, [storeName]);
+
   const getSellerById = (id: string) => allSellers.find((s) => s.id === id);
+
+  const handleCopy = async (text: string, key: 'store' | 'uid') => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
+    } catch {
+      // Clipboard fallback ignored cleanly
+    }
+  };
 
   const handleAddSellerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,6 +292,19 @@ export function SettingsModal({
           >
             <ShieldCheck className="w-4 h-4" />
             <span>Acesso Admin</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsTab('cloud')}
+            className={`px-4 py-2.5 rounded-t-xl font-bold text-xs sm:text-sm flex items-center gap-2 border-t border-x transition cursor-pointer shrink-0 ${
+              settingsTab === 'cloud'
+                ? 'bg-white text-blue-700 border-slate-200 shadow-sm'
+                : 'bg-transparent text-slate-600 border-transparent hover:text-slate-900'
+            }`}
+          >
+            <Cloud className="w-4 h-4" />
+            <span>Nuvem &amp; Dispositivos</span>
           </button>
         </div>
 
@@ -711,6 +777,7 @@ export function SettingsModal({
               <form onSubmit={handleAddSellerSubmit} className="flex gap-2">
                 <input
                   type="text"
+                  maxLength={BLUEPRINT_LIMITS.SELLER_NAME_MAX}
                   value={newSellerName}
                   onChange={(e) => setNewSellerName(e.target.value)}
                   placeholder="Nome do novo vendedor..."
@@ -742,6 +809,7 @@ export function SettingsModal({
                         {isEditing ? (
                           <input
                             type="text"
+                            maxLength={BLUEPRINT_LIMITS.SELLER_NAME_MAX}
                             autoFocus
                             value={editingSellerName}
                             onChange={(e) => setEditingSellerName(e.target.value)}
@@ -827,6 +895,7 @@ export function SettingsModal({
               <form onSubmit={handleAddPauseSubmit} className="flex gap-2">
                 <input
                   type="text"
+                  maxLength={BLUEPRINT_LIMITS.PAUSE_REASON_MAX}
                   value={newPauseTypeInput}
                   onChange={(e) => setNewPauseTypeInput(e.target.value)}
                   placeholder="Ex: Reunião, Treinamento, Estoque..."
@@ -834,7 +903,8 @@ export function SettingsModal({
                 />
                 <button
                   type="submit"
-                  className="px-5 py-3 bg-amber-500 hover:bg-amber-600 text-slate-950 font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
+                  disabled={pauseTypes.length >= BLUEPRINT_LIMITS.PAUSE_TYPES_MAX_ITEMS}
+                  className="px-5 py-3 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
                 >
                   <Plus className="w-5 h-5" />
                   <span>Adicionar Pausa</span>
@@ -865,6 +935,7 @@ export function SettingsModal({
               <form onSubmit={handleAddLossSubmit} className="flex gap-2">
                 <input
                   type="text"
+                  maxLength={BLUEPRINT_LIMITS.LOSS_REASON_MAX}
                   value={newLossReasonInput}
                   onChange={(e) => setNewLossReasonInput(e.target.value)}
                   placeholder="Novo motivo de não venda..."
@@ -872,7 +943,8 @@ export function SettingsModal({
                 />
                 <button
                   type="submit"
-                  className="px-5 py-3 bg-rose-600 hover:bg-rose-700 text-white font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
+                  disabled={lossReasons.length >= BLUEPRINT_LIMITS.LOSS_REASONS_MAX_ITEMS}
+                  className="px-5 py-3 bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
                 >
                   <Plus className="w-5 h-5" />
                   <span>Adicionar Motivo</span>
@@ -900,15 +972,22 @@ export function SettingsModal({
 
           {settingsTab === 'security' && (
             <form onSubmit={handleAdminCredsSubmit} className="max-w-md space-y-4">
+              {!isStoreOwner && (
+                <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-xs font-semibold text-amber-900">
+                  Apenas o proprietário da loja pode alterar as credenciais de acesso administrativo.
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-bold uppercase text-slate-500 mb-1.5">
                   Novo Usuário Administrador
                 </label>
                 <input
                   type="text"
+                  maxLength={BLUEPRINT_LIMITS.ADMIN_CRED_MAX}
+                  disabled={!isStoreOwner}
                   value={editAdminUser}
                   onChange={(e) => setEditAdminUser(e.target.value)}
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold disabled:opacity-60"
                 />
               </div>
               <div>
@@ -917,25 +996,273 @@ export function SettingsModal({
                 </label>
                 <input
                   type="text"
+                  maxLength={BLUEPRINT_LIMITS.ADMIN_CRED_MAX}
+                  disabled={!isStoreOwner}
                   value={editAdminPass}
                   onChange={(e) => setEditAdminPass(e.target.value)}
-                  className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold"
+                  className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl font-semibold disabled:opacity-60"
                 />
               </div>
 
               {adminSavedFeedback && (
                 <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-sm font-bold">
-                  Credenciais de administrador atualizadas com sucesso!
+                  Credenciais de administrador atualizadas na nuvem!
                 </div>
               )}
 
               <button
                 type="submit"
-                className="px-6 py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl transition cursor-pointer"
+                disabled={!isStoreOwner}
+                className="px-6 py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-extrabold rounded-xl transition cursor-pointer"
               >
                 Salvar Nova Senha Admin
               </button>
             </form>
+          )}
+
+          {settingsTab === 'cloud' && (
+            <div className="space-y-6">
+              <div className="p-5 rounded-2xl bg-gradient-to-r from-blue-50 via-emerald-50/70 to-white border border-blue-200 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Cloud className="w-5 h-5 text-blue-600" />
+                    <div>
+                      <h4 className="font-extrabold text-slate-900 text-sm">
+                        Sincronização na Nuvem Ativa
+                      </h4>
+                      <p className="text-xs text-slate-600">
+                        Conectado como <strong>{userEmail || 'Conta Google'}</strong>
+                      </p>
+                    </div>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold">
+                    {isStoreOwner ? 'Proprietário da Loja' : 'Operador Vinculado'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="p-3 bg-white rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                      Código da Loja Sincronizada (Store ID)
+                    </span>
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <code className="text-xs font-mono font-bold text-slate-800 truncate">
+                        {storeId}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(storeId, 'store')}
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{copiedKey === 'store' ? 'Copiado!' : 'Copiar'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="p-3 bg-white rounded-xl border border-slate-200">
+                    <span className="text-[10px] font-bold uppercase text-slate-400 block">
+                      Seu ID de Operador (UID)
+                    </span>
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <code className="text-xs font-mono font-bold text-slate-800 truncate">
+                        {userUid}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(userUid, 'uid')}
+                        className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-bold text-slate-700 flex items-center gap-1 shrink-0 cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{copiedKey === 'uid' ? 'Copiado!' : 'Copiar'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {isStoreOwner && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = editStoreName.trim();
+                    if (!trimmed) return;
+                    onUpdateStoreName(trimmed);
+                    setStoreNameSaved(true);
+                    setTimeout(() => setStoreNameSaved(false), 2500);
+                  }}
+                  className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3"
+                >
+                  <label className="block text-xs font-bold uppercase text-slate-600">
+                    Nome da Loja no Cabeçalho
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      maxLength={BLUEPRINT_LIMITS.STORE_NAME_MAX}
+                      value={editStoreName}
+                      onChange={(e) => setEditStoreName(e.target.value)}
+                      placeholder="Ex: Loja Matriz"
+                      className="flex-1 px-4 py-2.5 bg-white border border-slate-300 rounded-xl font-semibold text-sm"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm rounded-xl cursor-pointer"
+                    >
+                      Salvar Nome
+                    </button>
+                  </div>
+                  {storeNameSaved && (
+                    <p className="text-xs font-bold text-emerald-700">
+                      Nome da loja atualizado em todos os dispositivos!
+                    </p>
+                  )}
+                </form>
+              )}
+
+              {isStoreOwner && (
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div>
+                    <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                      <UserPlus className="w-4 h-4 text-emerald-600" />
+                      <span>Autorizar Outro Tablet / Conta Google</span>
+                    </h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Para usar a mesma conta Google em vários tablets, basta entrar com ela. Se
+                      outro dispositivo usar uma conta Google diferente, cole o UID dele abaixo:
+                    </p>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setCloudError('');
+                      setCloudFeedback('');
+                      const trimmed = newMemberUid.trim();
+                      if (!isValidEntityId(trimmed)) {
+                        setCloudError('UID inválido. Copie o UID exibido no outro dispositivo.');
+                        return;
+                      }
+                      try {
+                        await onAddStoreMember(trimmed);
+                        setNewMemberUid('');
+                        setCloudFeedback('Dispositivo autorizado com sucesso!');
+                      } catch {
+                        setCloudError('Não foi possível autorizar este UID.');
+                      }
+                    }}
+                    className="flex flex-col sm:flex-row gap-2"
+                  >
+                    <input
+                      type="text"
+                      maxLength={BLUEPRINT_LIMITS.ID_MAX_LEN}
+                      value={newMemberUid}
+                      onChange={(e) => setNewMemberUid(e.target.value)}
+                      placeholder="Cole o UID do outro dispositivo..."
+                      className="flex-1 px-4 py-2.5 bg-white border border-slate-300 rounded-xl font-mono text-xs"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-xl cursor-pointer shrink-0"
+                    >
+                      Autorizar Acesso
+                    </button>
+                  </form>
+
+                  {storeMembers.length > 0 && (
+                    <div className="space-y-1.5 pt-1">
+                      <span className="text-[11px] font-bold uppercase text-slate-500 block">
+                        Operadores Autorizados ({storeMembers.length})
+                      </span>
+                      {storeMembers.map((member) => (
+                        <div
+                          key={member.uid}
+                          className="p-2.5 bg-white border border-slate-200 rounded-xl flex items-center justify-between gap-2"
+                        >
+                          <code className="text-xs font-mono text-slate-700 truncate">
+                            {member.uid}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void onRemoveStoreMember(member.uid)}
+                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
+                            title="Revogar acesso"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <div>
+                  <h4 className="font-extrabold text-slate-900 text-sm">
+                    Conectar a Outra Loja Existente
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Depois que o proprietário autorizar seu UID, informe o Código da Loja (Store
+                    ID) abaixo para sincronizar com ela:
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setCloudError('');
+                    setCloudFeedback('');
+                    const trimmed = targetStoreInput.trim();
+                    if (!isValidEntityId(trimmed)) {
+                      setCloudError('Código da Loja inválido.');
+                      return;
+                    }
+                    try {
+                      await onSwitchStore(trimmed);
+                      setTargetStoreInput('');
+                      setCloudFeedback('Conectado à nova loja na nuvem!');
+                    } catch {
+                      setCloudError(
+                        'Sem permissão para acessar este Código de Loja. Peça ao proprietário para autorizar seu UID primeiro.'
+                      );
+                    }
+                  }}
+                  className="flex flex-col sm:flex-row gap-2"
+                >
+                  <input
+                    type="text"
+                    maxLength={BLUEPRINT_LIMITS.ID_MAX_LEN}
+                    value={targetStoreInput}
+                    onChange={(e) => setTargetStoreInput(e.target.value)}
+                    placeholder="Cole o Código da Loja (Store ID)..."
+                    className="flex-1 px-4 py-2.5 bg-white border border-slate-300 rounded-xl font-mono text-xs"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-xl cursor-pointer shrink-0"
+                  >
+                    Conectar
+                  </button>
+                  {storeId !== `store_${userUid}` && (
+                    <button
+                      type="button"
+                      onClick={() => void onSwitchStore(`store_${userUid}`)}
+                      className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-sm rounded-xl cursor-pointer shrink-0"
+                    >
+                      Minha Loja
+                    </button>
+                  )}
+                </form>
+
+                {cloudError && (
+                  <p className="text-xs font-bold text-rose-600">{cloudError}</p>
+                )}
+                {cloudFeedback && (
+                  <p className="text-xs font-bold text-emerald-700">{cloudFeedback}</p>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </div>

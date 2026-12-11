@@ -1,0 +1,533 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4 (Global Safety Net): Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================
+    // Global Security Primitives (Phase 3)
+    // =========================================================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (request.auth.token.email == 'fernandobatistasena@gmail.com' && request.auth.token.email_verified == true)
+      );
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isStoreOwner(storeId) {
+      return isSignedIn() && (
+        get(/databases/$(database)/documents/stores/$(storeId)).data.ownerId == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    function isStoreMember(storeId) {
+      return isSignedIn() && (
+        isStoreOwner(storeId) ||
+        exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid))
+      );
+    }
+
+    // =========================================================
+    // Entity Validation Blueprints (Pillar 2)
+    // =========================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'activeStoreId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'activeStoreId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && isValidString(data.email, 3, 254)
+        && isValidString(data.displayName, 1, 100)
+        && isValidId(data.activeStoreId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStringList(listVal, maxItems, maxItemLen) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || isValidString(listVal[0], 1, maxItemLen));
+    }
+
+    function isValidStore(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'pauseTypes', 'lossReasons',
+          'adminUser', 'adminPass', 'initialized', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'pauseTypes', 'lossReasons',
+          'adminUser', 'adminPass', 'initialized', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidString(data.name, 1, 80)
+        && isValidStringList(data.pauseTypes, 30, 80)
+        && isValidStringList(data.lossReasons, 30, 120)
+        && isValidString(data.adminUser, 1, 40)
+        && isValidString(data.adminPass, 1, 40)
+        && data.initialized is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStoreMember(data, storeId, memberUid) {
+      return data.keys().hasAll(['uid', 'storeId', 'role', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'storeId', 'role', 'addedBy', 'createdAt'])
+        && data.uid == memberUid
+        && data.storeId == storeId
+        && isValidId(data.uid)
+        && isValidId(data.storeId)
+        && (data.role == 'operator' || data.role == 'manager')
+        && isValidId(data.addedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSeller(data, storeId, sellerId) {
+      return data.keys().hasAll(['id', 'storeId', 'name', 'shortName', 'code', 'color', 'orderIndex', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'storeId', 'name', 'shortName', 'code', 'color', 'orderIndex', 'createdAt', 'updatedAt'])
+        && data.id == sellerId
+        && data.storeId == storeId
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && isValidString(data.name, 1, 80)
+        && isValidString(data.shortName, 1, 40)
+        && isValidString(data.code, 1, 4)
+        && isValidString(data.color, 1, 40)
+        && (data.orderIndex is int || data.orderIndex is float)
+        && data.orderIndex >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQueueItem(data, storeId, sellerId) {
+      return data.keys().hasAll(['sellerId', 'storeId', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['sellerId', 'storeId', 'joinedAt', 'updatedAt'])
+        && data.sellerId == sellerId
+        && data.storeId == storeId
+        && isValidId(data.sellerId)
+        && isValidId(data.storeId)
+        && (data.joinedAt is int || data.joinedAt is float)
+        && data.joinedAt > 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendingSession(data, storeId, sellerId) {
+      return data.keys().hasAll(['sellerId', 'storeId', 'startTime', 'updatedAt'])
+        && data.keys().hasOnly(['sellerId', 'storeId', 'startTime', 'updatedAt'])
+        && data.sellerId == sellerId
+        && data.storeId == storeId
+        && isValidId(data.sellerId)
+        && isValidId(data.storeId)
+        && (data.startTime is int || data.startTime is float)
+        && data.startTime > 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPausedSession(data, storeId, sellerId) {
+      return data.keys().hasAll(['sellerId', 'storeId', 'reason', 'startTime', 'updatedAt'])
+        && data.keys().hasOnly(['sellerId', 'storeId', 'reason', 'startTime', 'updatedAt'])
+        && data.sellerId == sellerId
+        && data.storeId == storeId
+        && isValidId(data.sellerId)
+        && isValidId(data.storeId)
+        && isValidString(data.reason, 1, 80)
+        && (data.startTime is int || data.startTime is float)
+        && data.startTime > 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data, storeId, recordId) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'sellerId', 'sellerName', 'startTime',
+          'endTime', 'durationSec', 'sold', 'value', 'items', 'lossReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'storeId', 'sellerId', 'sellerName', 'startTime',
+          'endTime', 'durationSec', 'sold', 'value', 'items', 'lossReason', 'createdAt', 'updatedAt'
+        ])
+        && data.id == recordId
+        && data.storeId == storeId
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && isValidId(data.sellerId)
+        && isValidString(data.sellerName, 1, 80)
+        && (data.startTime is int || data.startTime is float) && data.startTime > 0
+        && (data.endTime is int || data.endTime is float) && data.endTime >= data.startTime
+        && (data.durationSec is int || data.durationSec is float) && data.durationSec >= 0
+        && data.sold is bool
+        && (data.value is int || data.value is float) && data.value >= 0
+        && (data.items is int || data.items is float) && data.items >= 0
+        && (data.lossReason == null || isValidString(data.lossReason, 1, 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPauseRecord(data, storeId, recordId) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'sellerId', 'sellerName', 'reason',
+          'startTime', 'endTime', 'durationSec', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'storeId', 'sellerId', 'sellerName', 'reason',
+          'startTime', 'endTime', 'durationSec', 'createdAt', 'updatedAt'
+        ])
+        && data.id == recordId
+        && data.storeId == storeId
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && isValidId(data.sellerId)
+        && isValidString(data.sellerName, 1, 80)
+        && isValidString(data.reason, 1, 80)
+        && (data.startTime is int || data.startTime is float) && data.startTime > 0
+        && (data.endTime is int || data.endTime is float) && data.endTime >= data.startTime
+        && (data.durationSec is int || data.durationSec is float) && data.durationSec >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAvailableRecord(data, storeId, recordId) {
+      return data.keys().hasAll([
+          'id', 'storeId', 'sellerId', 'sellerName', 'startTime',
+          'endTime', 'durationSec', 'exitReason', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'storeId', 'sellerId', 'sellerName', 'startTime',
+          'endTime', 'durationSec', 'exitReason', 'createdAt', 'updatedAt'
+        ])
+        && data.id == recordId
+        && data.storeId == storeId
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && isValidId(data.sellerId)
+        && isValidString(data.sellerName, 1, 80)
+        && (data.startTime is int || data.startTime is float) && data.startTime > 0
+        && (data.endTime is int || data.endTime is float) && data.endTime >= data.startTime
+        && (data.durationSec is int || data.durationSec is float) && data.durationSec >= 0
+        && (data.exitReason == 'OFFLINE' || data.exitReason == 'PAUSE' || data.exitReason == 'ATTENDANCE')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================
+    // Collection Match Rules
+    // =========================================================
+
+    // Admins registry (read-only by self or admin; server-managed)
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    // PII Isolation: /users/{userId}/private/profile
+    match /users/{userId}/private/profile {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'activeStoreId', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Master Store Document
+    match /stores/{storeId} {
+      allow get: if isSignedIn() && isValidId(storeId) && (
+        (resource == null && (storeId == ('store_' + request.auth.uid) || isAdmin())) ||
+        (resource != null && (
+          existing().ownerId == request.auth.uid ||
+          exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)) ||
+          isAdmin()
+        ))
+      );
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn()
+        && isValidId(storeId)
+        && isValidStore(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(storeId)
+        && isValidStore(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'pauseTypes', 'lossReasons', 'adminUser', 'adminPass', 'initialized', 'updatedAt'
+            ])
+          ) ||
+          (
+            exists(/databases/$(database)/documents/stores/$(storeId)/members/$(request.auth.uid)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'pauseTypes', 'lossReasons', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn() && isValidId(storeId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      // Store Members (Multi-device access control)
+      match /members/{memberUid} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(memberUid) && (
+          request.auth.uid == memberUid || isStoreOwner(storeId)
+        );
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreOwner(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(memberUid)
+          && isValidStoreMember(incoming(), storeId, memberUid)
+          && incoming().addedBy == request.auth.uid
+          && incoming().createdAt == request.time
+          && isStoreOwner(storeId);
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(memberUid) && (
+          isStoreOwner(storeId) || request.auth.uid == memberUid
+        );
+      }
+
+      // Store Sellers Roster
+      match /sellers/{sellerId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreMember(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidSeller(incoming(), storeId, sellerId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId);
+        allow update: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidSeller(incoming(), storeId, sellerId)
+          && incoming().id == existing().id
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId)
+          && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'code', 'color', 'orderIndex', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+      }
+
+      // Active Available Queue
+      match /queue/{sellerId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreMember(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidQueueItem(incoming(), storeId, sellerId)
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId);
+        allow update: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidQueueItem(incoming(), storeId, sellerId)
+          && incoming().sellerId == existing().sellerId
+          && incoming().storeId == existing().storeId
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId)
+          && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['joinedAt', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+      }
+
+      // Active Attending Sessions
+      match /attending/{sellerId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreMember(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidAttendingSession(incoming(), storeId, sellerId)
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId);
+        allow update: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidAttendingSession(incoming(), storeId, sellerId)
+          && incoming().sellerId == existing().sellerId
+          && incoming().storeId == existing().storeId
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId)
+          && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['startTime', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+      }
+
+      // Active Paused Sessions
+      match /paused/{sellerId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreMember(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidPausedSession(incoming(), storeId, sellerId)
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId);
+        allow update: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(sellerId)
+          && isValidPausedSession(incoming(), storeId, sellerId)
+          && incoming().sellerId == existing().sellerId
+          && incoming().storeId == existing().storeId
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId)
+          && (
+            isAdmin() ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'startTime', 'updatedAt'])
+          );
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
+      }
+
+      // Completed Attendance History (Outcome-Locked)
+      match /history/{recordId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(recordId) && isStoreMember(storeId);
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreMember(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(recordId)
+          && isValidAttendanceRecord(incoming(), storeId, recordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId);
+        allow update: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(recordId)
+          && isValidAttendanceRecord(incoming(), storeId, recordId)
+          && incoming().id == existing().id
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId)
+          && (
+            isAdmin() ||
+            (
+              incoming().sold == existing().sold &&
+              incoming().value == existing().value &&
+              incoming().items == existing().items &&
+              incoming().lossReason == existing().lossReason &&
+              incoming().startTime == existing().startTime &&
+              incoming().endTime == existing().endTime &&
+              incoming().durationSec == existing().durationSec &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['sellerName', 'updatedAt'])
+            )
+          );
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(recordId) && isStoreMember(storeId);
+      }
+
+      // Completed Pause History (Outcome-Locked)
+      match /pauseHistory/{recordId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(recordId) && isStoreMember(storeId);
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreMember(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(recordId)
+          && isValidPauseRecord(incoming(), storeId, recordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId);
+        allow update: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(recordId)
+          && isValidPauseRecord(incoming(), storeId, recordId)
+          && incoming().id == existing().id
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId)
+          && (
+            isAdmin() ||
+            (
+              incoming().reason == existing().reason &&
+              incoming().startTime == existing().startTime &&
+              incoming().endTime == existing().endTime &&
+              incoming().durationSec == existing().durationSec &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['sellerName', 'updatedAt'])
+            )
+          );
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(recordId) && isStoreMember(storeId);
+      }
+
+      // Completed Available Wait History (Outcome-Locked)
+      match /availableHistory/{recordId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(recordId) && isStoreMember(storeId);
+        allow list: if isSignedIn() && existing().storeId == storeId && isStoreMember(storeId);
+        allow create: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(recordId)
+          && isValidAvailableRecord(incoming(), storeId, recordId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId);
+        allow update: if isSignedIn()
+          && isValidId(storeId)
+          && isValidId(recordId)
+          && isValidAvailableRecord(incoming(), storeId, recordId)
+          && incoming().id == existing().id
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isStoreMember(storeId)
+          && (
+            isAdmin() ||
+            (
+              incoming().exitReason == existing().exitReason &&
+              incoming().startTime == existing().startTime &&
+              incoming().endTime == existing().endTime &&
+              incoming().durationSec == existing().durationSec &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['sellerName', 'updatedAt'])
+            )
+          );
+        allow delete: if isSignedIn() && isValidId(storeId) && isValidId(recordId) && isStoreMember(storeId);
+      }
+    }
+  }
+}

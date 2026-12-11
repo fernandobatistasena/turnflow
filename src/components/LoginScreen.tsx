@@ -1,23 +1,38 @@
-import React, { useState } from 'react';
-import { AlertCircle, ArrowRight, Lock, User } from 'lucide-react';
+import { useState } from 'react';
+import { signInWithPopup } from 'firebase/auth';
+import { AlertCircle, Cloud, Loader2, ShieldCheck } from 'lucide-react';
 import { LOGO_URL } from '../constants';
+import { auth, googleProvider } from '../firebase';
 
 interface LoginScreenProps {
-  onSuccess: () => void;
+  authReady: boolean;
 }
 
-export function LoginScreen({ onSuccess }: LoginScreenProps) {
-  const [loginUser, setLoginUser] = useState('vendas');
-  const [loginPass, setLoginPass] = useState('123');
+export function LoginScreen({ authReady }: LoginScreenProps) {
+  const [signingIn, setSigningIn] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (loginUser.trim().toLowerCase() === 'vendas' && loginPass.trim() === '123') {
-      setLoginError('');
-      onSuccess();
-    } else {
-      setLoginError('Usuário ou senha inválidos. Utilize vendas / 123.');
+  const handleGoogleSignIn = async () => {
+    setLoginError('');
+    setSigningIn(true);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (error) {
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user') {
+        setLoginError('O login foi cancelado antes da conclusão.');
+      } else if (code === 'auth/popup-blocked') {
+        setLoginError(
+          'O navegador bloqueou a janela do Google. Permita pop-ups para este endereço e tente novamente.'
+        );
+      } else {
+        setLoginError('Não foi possível entrar com sua conta Google. Tente novamente.');
+      }
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -36,7 +51,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
           <div className="relative z-10 p-6 sm:p-7 text-white">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/20 border border-emerald-400/40 backdrop-blur-md text-emerald-200 text-xs font-bold mb-2.5">
-              <span>Loja Matriz · Terminal de Piso</span>
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Sincronização em Tempo Real na Nuvem</span>
             </div>
             <h1 className="text-3xl font-black tracking-tight leading-none">
               <span className="text-white">Turn</span>
@@ -48,7 +64,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           </div>
         </div>
 
-        {/* Painel do Formulário de Acesso */}
+        {/* Painel do Acesso Google em Nuvem */}
         <div className="md:col-span-6 p-6 sm:p-8 flex flex-col justify-center bg-white">
           <div className="mb-6">
             <div className="flex items-center gap-3 mb-2">
@@ -62,54 +78,25 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               </div>
               <div>
                 <h2 className="text-xl font-extrabold text-slate-900 leading-tight">
-                  Acesso ao Terminal
+                  Acesso na Nuvem
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Entre para gerenciar a fila da vez e atendimentos
+                  Entre com sua conta Google para sincronizar todos os dispositivos da loja
                 </p>
               </div>
             </div>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label
-                htmlFor="login-user"
-                className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2"
-              >
-                Usuário do Terminal
-              </label>
-              <div className="relative">
-                <User className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
-                <input
-                  id="login-user"
-                  type="text"
-                  value={loginUser}
-                  onChange={(e) => setLoginUser(e.target.value)}
-                  className="w-full pl-12 pr-4 py-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-semibold text-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                  placeholder="vendas"
-                />
+          <div className="space-y-4">
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center gap-2 text-slate-800 font-bold text-sm">
+                <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Fila, Atendimentos e Relatórios na Nuvem</span>
               </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="login-pass"
-                className="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-2"
-              >
-                Senha de Acesso
-              </label>
-              <div className="relative">
-                <Lock className="w-5 h-5 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
-                <input
-                  id="login-pass"
-                  type="password"
-                  value={loginPass}
-                  onChange={(e) => setLoginPass(e.target.value)}
-                  className="w-full pl-12 pr-4 py-3.5 bg-slate-50 border border-slate-300 rounded-xl text-slate-900 font-semibold text-lg focus:outline-none focus:ring-2 focus:ring-blue-600 focus:border-transparent"
-                  placeholder="•••"
-                />
-              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Ao entrar com a mesma conta Google em outros tablets ou computadores (ou vincular
+                operadores em Configurações), toda movimentação da fila atualiza ao vivo.
+              </p>
             </div>
 
             {loginError && (
@@ -120,20 +107,29 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             )}
 
             <button
-              type="submit"
-              className="w-full py-4 bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 active:scale-[0.99] text-white font-bold text-lg rounded-xl shadow-lg shadow-blue-600/25 transition-all flex items-center justify-center gap-2 cursor-pointer"
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={!authReady || signingIn}
+              className="w-full py-4 px-5 bg-gradient-to-r from-blue-600 to-emerald-600 hover:from-blue-700 hover:to-emerald-700 disabled:opacity-60 active:scale-[0.99] text-white font-bold text-base sm:text-lg rounded-xl shadow-lg shadow-blue-600/25 transition-all flex items-center justify-center gap-3 cursor-pointer"
             >
-              <span>Entrar no Sistema</span>
-              <ArrowRight className="w-5 h-5" />
+              {!authReady || signingIn ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>{!authReady ? 'Conectando à nuvem...' : 'Autenticando...'}</span>
+                </>
+              ) : (
+                <>
+                  <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#FFFFFF"
+                      d="M21.35 11.1h-9.17v2.98h5.27c-.23 1.47-1.68 4.31-5.27 4.31-3.17 0-5.76-2.63-5.76-5.89s2.59-5.89 5.76-5.89c1.81 0 3.02.77 3.71 1.43l2.53-2.44C16.79 4.08 14.68 3.2 12.18 3.2 7.22 3.2 3.2 7.22 3.2 12.2s4.02 9 8.98 9c5.18 0 8.62-3.64 8.62-8.77 0-.59-.06-1.04-.15-1.33z"
+                    />
+                  </svg>
+                  <span>Entrar com Google</span>
+                </>
+              )}
             </button>
-
-            <div className="pt-2 text-center">
-              <span className="inline-block px-3 py-1.5 bg-slate-100 text-slate-500 rounded-lg text-xs font-medium">
-                Acesso padrão do tablet: <strong className="text-slate-700">vendas</strong> • Senha:{' '}
-                <strong className="text-slate-700">123</strong>
-              </span>
-            </div>
-          </form>
+          </div>
         </div>
       </div>
     </div>

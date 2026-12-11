@@ -1,0 +1,528 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile and active cloud store pointer isolated per user UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated user UID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email.",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the authenticated operator or manager.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "activeStoreId": {
+          "type": "string",
+          "description": "ID of the store currently synchronized by this user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": ["uid", "email", "displayName", "activeStoreId", "createdAt", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "TurnFlow store configuration and bounded operational lists.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the user who owns the store.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Store display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "pauseTypes": {
+          "type": "array",
+          "description": "Configured pause reasons (max 30 items)."
+        },
+        "lossReasons": {
+          "type": "array",
+          "description": "Configured loss reasons (max 30 items)."
+        },
+        "adminUser": {
+          "type": "string",
+          "description": "Local admin modal username for floor tablet protection.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "adminPass": {
+          "type": "string",
+          "description": "Local admin modal password for floor tablet protection.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "initialized": {
+          "type": "boolean",
+          "description": "Sentinel flag indicating initial sellers were seeded once."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "pauseTypes",
+        "lossReasons",
+        "adminUser",
+        "adminPass",
+        "initialized",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StoreMember": {
+      "title": "StoreMember",
+      "description": "Authorized operator UID allowed to sync with a store.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["operator", "manager"]
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "storeId", "role", "addedBy", "createdAt"]
+    },
+    "Seller": {
+      "title": "Seller",
+      "description": "Registered salesperson in a store.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "shortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "color": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "orderIndex": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "storeId", "name", "shortName", "code", "color", "orderIndex", "createdAt", "updatedAt"]
+    },
+    "QueueItem": {
+      "title": "QueueItem",
+      "description": "Active available queue entry for a seller.",
+      "type": "object",
+      "properties": {
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinedAt": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["sellerId", "storeId", "joinedAt", "updatedAt"]
+    },
+    "AttendingSession": {
+      "title": "AttendingSession",
+      "description": "Active customer attendance session for a seller.",
+      "type": "object",
+      "properties": {
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "startTime": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["sellerId", "storeId", "startTime", "updatedAt"]
+    },
+    "PausedSession": {
+      "title": "PausedSession",
+      "description": "Active pause/absence session for a seller.",
+      "type": "object",
+      "properties": {
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "startTime": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["sellerId", "storeId", "reason", "startTime", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Completed attendance history record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "startTime": {
+          "type": "number"
+        },
+        "endTime": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "sold": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "number"
+        },
+        "items": {
+          "type": "number"
+        },
+        "lossReason": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "storeId",
+        "sellerId",
+        "sellerName",
+        "startTime",
+        "endTime",
+        "durationSec",
+        "sold",
+        "value",
+        "items",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PauseRecord": {
+      "title": "PauseRecord",
+      "description": "Completed pause audit record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "startTime": {
+          "type": "number"
+        },
+        "endTime": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "storeId",
+        "sellerId",
+        "sellerName",
+        "reason",
+        "startTime",
+        "endTime",
+        "durationSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AvailableRecord": {
+      "title": "AvailableRecord",
+      "description": "Completed queue availability wait record.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "storeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sellerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "startTime": {
+          "type": "number"
+        },
+        "endTime": {
+          "type": "number"
+        },
+        "durationSec": {
+          "type": "number"
+        },
+        "exitReason": {
+          "type": "string",
+          "enum": ["OFFLINE", "PAUSE", "ATTENDANCE"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "storeId",
+        "sellerId",
+        "sellerName",
+        "startTime",
+        "endTime",
+        "durationSec",
+        "exitReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/profile": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Isolated PII profile and active store selection per authenticated user."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Store root configuration, pause types, loss reasons, and local PIN credentials."
+    },
+    "/stores/{storeId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/StoreMember" },
+      "description": "Authorized device operators for multi-device store synchronization."
+    },
+    "/stores/{storeId}/sellers/{sellerId}": {
+      "schema": { "$ref": "#/entities/Seller" },
+      "description": "Salespeople registered in the store."
+    },
+    "/stores/{storeId}/queue/{sellerId}": {
+      "schema": { "$ref": "#/entities/QueueItem" },
+      "description": "Sellers currently waiting in the active queue."
+    },
+    "/stores/{storeId}/attending/{sellerId}": {
+      "schema": { "$ref": "#/entities/AttendingSession" },
+      "description": "Sellers currently attending customers."
+    },
+    "/stores/{storeId}/paused/{sellerId}": {
+      "schema": { "$ref": "#/entities/PausedSession" },
+      "description": "Sellers currently on pause or away."
+    },
+    "/stores/{storeId}/history/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Completed attendance records for reports and conversion metrics."
+    },
+    "/stores/{storeId}/pauseHistory/{recordId}": {
+      "schema": { "$ref": "#/entities/PauseRecord" },
+      "description": "Completed pause audit records."
+    },
+    "/stores/{storeId}/availableHistory/{recordId}": {
+      "schema": { "$ref": "#/entities/AvailableRecord" },
+      "description": "Completed queue availability duration records."
+    }
+  }
+}

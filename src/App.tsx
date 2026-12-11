@@ -1,8 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { User, onAuthStateChanged, signOut } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  onSnapshot,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
 import {
   Award,
   Clock,
+  Cloud,
   Coffee,
+  Loader2,
   LogOut,
   Play,
   Plus,
@@ -31,6 +49,7 @@ import {
   SELLER_BADGE_COLORS,
   STORAGE_KEY,
 } from './constants';
+import { OperationType, auth, db, handleFirestoreError } from './firebase';
 import {
   AdminCredentials,
   AttendanceRecord,
@@ -43,81 +62,62 @@ import {
   PauseRecord,
   QueueItem,
   Seller,
+  StoreMember,
   TimerAnalytics,
 } from './types';
 import { formatClock, formatCurrency, formatDuration, formatTimeShort } from './utils/format';
+import {
+  BLUEPRINT_LIMITS,
+  clampString,
+  isValidEntityId,
+  sanitizeEntityId,
+  sanitizeStringArray,
+} from './utils/validation';
 
-interface PersistedState {
-  allSellers: Seller[];
-  lossReasons: string[];
-  pauseTypes: string[];
-  adminCreds: AdminCredentials;
-  availableQueue: QueueItem[];
-  attendingList: AttendingSession[];
-  pausedList: PausedSession[];
-  history: AttendanceRecord[];
-  pauseHistory: PauseRecord[];
-  availableHistory: AvailableRecord[];
+interface LocalMigrationPayload {
+  allSellers?: Seller[];
+  lossReasons?: string[];
+  pauseTypes?: string[];
+  adminCreds?: AdminCredentials;
 }
 
-function loadInitialState(): PersistedState {
+function readLocalMigrationSeed(): LocalMigrationPayload | null {
   try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved) as Partial<PersistedState>;
-      return {
-        allSellers: Array.isArray(parsed.allSellers) ? parsed.allSellers : INITIAL_SELLERS,
-        lossReasons: Array.isArray(parsed.lossReasons) ? parsed.lossReasons : INITIAL_LOSS_REASONS,
-        pauseTypes: Array.isArray(parsed.pauseTypes) ? parsed.pauseTypes : INITIAL_PAUSE_TYPES,
-        adminCreds:
-          parsed.adminCreds && parsed.adminCreds.user && parsed.adminCreds.pass
-            ? parsed.adminCreds
-            : DEFAULT_ADMIN_CREDS,
-        availableQueue: Array.isArray(parsed.availableQueue) ? parsed.availableQueue : [],
-        attendingList: Array.isArray(parsed.attendingList) ? parsed.attendingList : [],
-        pausedList: Array.isArray(parsed.pausedList) ? parsed.pausedList : [],
-        history: Array.isArray(parsed.history) ? parsed.history : [],
-        pauseHistory: Array.isArray(parsed.pauseHistory) ? parsed.pauseHistory : [],
-        availableHistory: Array.isArray(parsed.availableHistory) ? parsed.availableHistory : [],
-      };
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalMigrationPayload;
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
     }
-  } catch (error) {
-    console.error('Erro ao carregar dados salvos:', error);
+  } catch {
+    // Ignore malformed localStorage cache
   }
-
-  return {
-    allSellers: INITIAL_SELLERS,
-    lossReasons: INITIAL_LOSS_REASONS,
-    pauseTypes: INITIAL_PAUSE_TYPES,
-    adminCreds: DEFAULT_ADMIN_CREDS,
-    availableQueue: [],
-    attendingList: [],
-    pausedList: [],
-    history: [],
-    pauseHistory: [],
-    availableHistory: [],
-  };
+  return null;
 }
 
 export default function App() {
-  const initialState = useMemo(() => loadInitialState(), []);
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [activeStoreId, setActiveStoreId] = useState<string>('');
+  const [storeReady, setStoreReady] = useState(false);
 
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [storeOwnerId, setStoreOwnerId] = useState<string>('');
+  const [storeName, setStoreName] = useState<string>('Loja Matriz');
+  const [storeMembers, setStoreMembers] = useState<StoreMember[]>([]);
+
   const [now, setNow] = useState(() => Date.now());
 
-  const [allSellers, setAllSellers] = useState<Seller[]>(initialState.allSellers);
-  const [lossReasons, setLossReasons] = useState<string[]>(initialState.lossReasons);
-  const [pauseTypes, setPauseTypes] = useState<string[]>(initialState.pauseTypes);
-  const [adminCreds, setAdminCreds] = useState<AdminCredentials>(initialState.adminCreds);
+  const [allSellers, setAllSellers] = useState<Seller[]>([]);
+  const [lossReasons, setLossReasons] = useState<string[]>(INITIAL_LOSS_REASONS);
+  const [pauseTypes, setPauseTypes] = useState<string[]>(INITIAL_PAUSE_TYPES);
+  const [adminCreds, setAdminCreds] = useState<AdminCredentials>(DEFAULT_ADMIN_CREDS);
 
-  const [availableQueue, setAvailableQueue] = useState<QueueItem[]>(initialState.availableQueue);
-  const [attendingList, setAttendingList] = useState<AttendingSession[]>(initialState.attendingList);
-  const [pausedList, setPausedList] = useState<PausedSession[]>(initialState.pausedList);
-  const [history, setHistory] = useState<AttendanceRecord[]>(initialState.history);
-  const [pauseHistory, setPauseHistory] = useState<PauseRecord[]>(initialState.pauseHistory);
-  const [availableHistory, setAvailableHistory] = useState<AvailableRecord[]>(
-    initialState.availableHistory
-  );
+  const [availableQueue, setAvailableQueue] = useState<QueueItem[]>([]);
+  const [attendingList, setAttendingList] = useState<AttendingSession[]>([]);
+  const [pausedList, setPausedList] = useState<PausedSession[]>([]);
+  const [history, setHistory] = useState<AttendanceRecord[]>([]);
+  const [pauseHistory, setPauseHistory] = useState<PauseRecord[]>([]);
+  const [availableHistory, setAvailableHistory] = useState<AvailableRecord[]>([]);
 
   // Modais
   const [pausingSellerId, setPausingSellerId] = useState<string | null>(null);
@@ -126,45 +126,474 @@ export default function App() {
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
-  // Persistência local
+  // Auth Readiness Gate
   useEffect(() => {
-    try {
-      const payload: PersistedState = {
-        allSellers,
-        lossReasons,
-        pauseTypes,
-        adminCreds,
-        availableQueue,
-        attendingList,
-        pausedList,
-        history,
-        pauseHistory,
-        availableHistory,
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch (error) {
-      console.error('Erro ao salvar dados:', error);
-    }
-  }, [
-    allSellers,
-    lossReasons,
-    pauseTypes,
-    adminCreds,
-    availableQueue,
-    attendingList,
-    pausedList,
-    history,
-    pauseHistory,
-    availableHistory,
-  ]);
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+    });
+    return unsubscribe;
+  }, []);
 
-  // Relógio ao vivo a cada 1 segundo
+  // Relógio ao vivo local a cada 1 segundo (sem escrita em nuvem)
   useEffect(() => {
     const interval = setInterval(() => {
       setNow(Date.now());
     }, 1000);
     return () => clearInterval(interval);
   }, []);
+
+  const ensurePersonalStoreExists = useCallback(
+    async (currentUser: User, personalStoreId: string) => {
+      const storePath = `stores/${personalStoreId}`;
+      const storeRef = doc(db, 'stores', personalStoreId);
+      let storeSnap;
+      try {
+        storeSnap = await getDoc(storeRef);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, storePath);
+      }
+
+      if (!storeSnap.exists()) {
+        const localSeed = readLocalMigrationSeed();
+        const seededPauseTypes = sanitizeStringArray(
+          Array.isArray(localSeed?.pauseTypes) && localSeed.pauseTypes.length > 0
+            ? localSeed.pauseTypes
+            : INITIAL_PAUSE_TYPES,
+          BLUEPRINT_LIMITS.PAUSE_TYPES_MAX_ITEMS,
+          BLUEPRINT_LIMITS.PAUSE_REASON_MAX
+        );
+        const seededLossReasons = sanitizeStringArray(
+          Array.isArray(localSeed?.lossReasons) && localSeed.lossReasons.length > 0
+            ? localSeed.lossReasons
+            : INITIAL_LOSS_REASONS,
+          BLUEPRINT_LIMITS.LOSS_REASONS_MAX_ITEMS,
+          BLUEPRINT_LIMITS.LOSS_REASON_MAX
+        );
+        const seededAdminUser = clampString(
+          localSeed?.adminCreds?.user || DEFAULT_ADMIN_CREDS.user,
+          BLUEPRINT_LIMITS.ADMIN_CRED_MAX,
+          DEFAULT_ADMIN_CREDS.user
+        );
+        const seededAdminPass = clampString(
+          localSeed?.adminCreds?.pass || DEFAULT_ADMIN_CREDS.pass,
+          BLUEPRINT_LIMITS.ADMIN_CRED_MAX,
+          DEFAULT_ADMIN_CREDS.pass
+        );
+
+        try {
+          await setDoc(storeRef, {
+            ownerId: currentUser.uid,
+            name: 'Loja Matriz',
+            pauseTypes: seededPauseTypes,
+            lossReasons: seededLossReasons,
+            adminUser: seededAdminUser,
+            adminPass: seededAdminPass,
+            initialized: true,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, storePath);
+        }
+
+        const rawSellers =
+          Array.isArray(localSeed?.allSellers) && localSeed.allSellers.length > 0
+            ? localSeed.allSellers.slice(0, 50)
+            : INITIAL_SELLERS;
+
+        const batch = writeBatch(db);
+        rawSellers.forEach((seller, index) => {
+          const sellerId = sanitizeEntityId(seller.id || `v_${index + 1}`, 'v');
+          const safeName = clampString(
+            seller.name,
+            BLUEPRINT_LIMITS.SELLER_NAME_MAX,
+            `Vendedor ${index + 1}`
+          );
+          const safeShort = clampString(
+            seller.shortName || safeName.split(' ')[0],
+            BLUEPRINT_LIMITS.SELLER_SHORT_NAME_MAX,
+            safeName.slice(0, 12)
+          );
+          const safeCode = clampString(
+            seller.code || String.fromCharCode(65 + (index % 26)),
+            BLUEPRINT_LIMITS.SELLER_CODE_MAX,
+            'V'
+          );
+          const safeColor = clampString(
+            seller.color || SELLER_BADGE_COLORS[index % SELLER_BADGE_COLORS.length],
+            BLUEPRINT_LIMITS.SELLER_COLOR_MAX,
+            'bg-blue-600'
+          );
+
+          batch.set(doc(db, 'stores', personalStoreId, 'sellers', sellerId), {
+            id: sellerId,
+            storeId: personalStoreId,
+            name: safeName,
+            shortName: safeShort,
+            code: safeCode,
+            color: safeColor,
+            orderIndex: index,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        });
+
+        try {
+          await batch.commit();
+        } catch (error) {
+          handleFirestoreError(error, OperationType.WRITE, `${storePath}/sellers`);
+        }
+      }
+    },
+    []
+  );
+
+  // Bootstrap User Profile & Active Cloud Store
+  useEffect(() => {
+    if (!authReady || !user) {
+      setStoreReady(false);
+      setActiveStoreId('');
+      setStoreOwnerId('');
+      setStoreMembers([]);
+      setAllSellers([]);
+      setAvailableQueue([]);
+      setAttendingList([]);
+      setPausedList([]);
+      setHistory([]);
+      setPauseHistory([]);
+      setAvailableHistory([]);
+      return;
+    }
+
+    let cancelled = false;
+    const bootstrapCloudStore = async () => {
+      setStoreReady(false);
+      const defaultStoreId = sanitizeEntityId(`store_${user.uid}`, 'store');
+      const profilePath = `users/${user.uid}/private/profile`;
+      const profileRef = doc(db, 'users', user.uid, 'private', 'profile');
+
+      let targetStoreId = defaultStoreId;
+      const safeEmail = clampString(
+        user.email || 'usuario@turnflow.app',
+        BLUEPRINT_LIMITS.EMAIL_MAX,
+        'usuario@turnflow.app'
+      );
+      const safeDisplayName = clampString(
+        user.displayName || safeEmail.split('@')[0] || 'Operador',
+        BLUEPRINT_LIMITS.DISPLAY_NAME_MAX,
+        'Operador'
+      );
+
+      let profileSnap;
+      try {
+        profileSnap = await getDoc(profileRef);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.GET, profilePath);
+      }
+
+      if (!profileSnap.exists()) {
+        try {
+          await setDoc(profileRef, {
+            uid: user.uid,
+            email: safeEmail,
+            displayName: safeDisplayName,
+            activeStoreId: defaultStoreId,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, profilePath);
+        }
+      } else {
+        const data = profileSnap.data();
+        if (typeof data.activeStoreId === 'string' && isValidEntityId(data.activeStoreId)) {
+          targetStoreId = data.activeStoreId;
+        }
+      }
+
+      if (targetStoreId !== defaultStoreId) {
+        try {
+          const targetStoreSnap = await getDoc(doc(db, 'stores', targetStoreId));
+          if (!targetStoreSnap.exists()) {
+            targetStoreId = defaultStoreId;
+          }
+        } catch {
+          targetStoreId = defaultStoreId;
+        }
+
+        if (targetStoreId === defaultStoreId && profileSnap.exists()) {
+          try {
+            await updateDoc(profileRef, {
+              activeStoreId: defaultStoreId,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (error) {
+            handleFirestoreError(error, OperationType.UPDATE, profilePath);
+          }
+        }
+      }
+
+      if (targetStoreId === defaultStoreId) {
+        await ensurePersonalStoreExists(user, defaultStoreId);
+      }
+
+      if (!cancelled) {
+        setActiveStoreId(targetStoreId);
+        setStoreReady(true);
+      }
+    };
+
+    void bootstrapCloudStore();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, ensurePersonalStoreExists]);
+
+  // Real-time Firestore Subscriptions for the Active Store
+  useEffect(() => {
+    if (!authReady || !user || !activeStoreId || !storeReady) return;
+
+    const storePath = `stores/${activeStoreId}`;
+    const unsubStore = onSnapshot(
+      doc(db, 'stores', activeStoreId),
+      (snapshot) => {
+        if (!snapshot.exists()) return;
+        const data = snapshot.data();
+        setStoreOwnerId(typeof data.ownerId === 'string' ? data.ownerId : '');
+        setStoreName(typeof data.name === 'string' && data.name ? data.name : 'Loja Matriz');
+        setPauseTypes(
+          Array.isArray(data.pauseTypes) ? (data.pauseTypes as string[]) : INITIAL_PAUSE_TYPES
+        );
+        setLossReasons(
+          Array.isArray(data.lossReasons) ? (data.lossReasons as string[]) : INITIAL_LOSS_REASONS
+        );
+        setAdminCreds({
+          user: typeof data.adminUser === 'string' ? data.adminUser : DEFAULT_ADMIN_CREDS.user,
+          pass: typeof data.adminPass === 'string' ? data.adminPass : DEFAULT_ADMIN_CREDS.pass,
+        });
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.GET, storePath);
+      }
+    );
+
+    const sellersPath = `${storePath}/sellers`;
+    const unsubSellers = onSnapshot(
+      query(collection(db, 'stores', activeStoreId, 'sellers'), where('storeId', '==', activeStoreId), limit(100)),
+      (snapshot) => {
+        const list: Seller[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            name: String(data.name || ''),
+            shortName: String(data.shortName || ''),
+            code: String(data.code || 'V'),
+            color: String(data.color || 'bg-blue-600'),
+            orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : 0,
+          };
+        });
+        list.sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+        setAllSellers(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, sellersPath);
+      }
+    );
+
+    const queuePath = `${storePath}/queue`;
+    const unsubQueue = onSnapshot(
+      query(collection(db, 'stores', activeStoreId, 'queue'), where('storeId', '==', activeStoreId), limit(100)),
+      (snapshot) => {
+        const list: QueueItem[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            sellerId: String(data.sellerId || d.id),
+            joinedAt: typeof data.joinedAt === 'number' ? data.joinedAt : Date.now(),
+          };
+        });
+        list.sort((a, b) => a.joinedAt - b.joinedAt);
+        setAvailableQueue(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, queuePath);
+      }
+    );
+
+    const attendingPath = `${storePath}/attending`;
+    const unsubAttending = onSnapshot(
+      query(collection(db, 'stores', activeStoreId, 'attending'), where('storeId', '==', activeStoreId), limit(100)),
+      (snapshot) => {
+        const list: AttendingSession[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            sellerId: String(data.sellerId || d.id),
+            startTime: typeof data.startTime === 'number' ? data.startTime : Date.now(),
+          };
+        });
+        list.sort((a, b) => a.startTime - b.startTime);
+        setAttendingList(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, attendingPath);
+      }
+    );
+
+    const pausedPath = `${storePath}/paused`;
+    const unsubPaused = onSnapshot(
+      query(collection(db, 'stores', activeStoreId, 'paused'), where('storeId', '==', activeStoreId), limit(100)),
+      (snapshot) => {
+        const list: PausedSession[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            sellerId: String(data.sellerId || d.id),
+            reason: String(data.reason || ''),
+            startTime: typeof data.startTime === 'number' ? data.startTime : Date.now(),
+          };
+        });
+        list.sort((a, b) => a.startTime - b.startTime);
+        setPausedList(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, pausedPath);
+      }
+    );
+
+    const historyPath = `${storePath}/history`;
+    const unsubHistory = onSnapshot(
+      query(collection(db, 'stores', activeStoreId, 'history'), where('storeId', '==', activeStoreId), limit(500)),
+      (snapshot) => {
+        const list: AttendanceRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            sellerId: String(data.sellerId || ''),
+            sellerName: String(data.sellerName || 'Vendedor'),
+            startTime: typeof data.startTime === 'number' ? data.startTime : 0,
+            endTime: typeof data.endTime === 'number' ? data.endTime : 0,
+            durationSec: typeof data.durationSec === 'number' ? data.durationSec : 0,
+            sold: Boolean(data.sold),
+            value: typeof data.value === 'number' ? data.value : 0,
+            items: typeof data.items === 'number' ? data.items : 0,
+            lossReason: typeof data.lossReason === 'string' ? data.lossReason : null,
+          };
+        });
+        list.sort((a, b) => b.endTime - a.endTime);
+        setHistory(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, historyPath);
+      }
+    );
+
+    const pauseHistoryPath = `${storePath}/pauseHistory`;
+    const unsubPauseHistory = onSnapshot(
+      query(collection(db, 'stores', activeStoreId, 'pauseHistory'), where('storeId', '==', activeStoreId), limit(500)),
+      (snapshot) => {
+        const list: PauseRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            sellerId: String(data.sellerId || ''),
+            sellerName: String(data.sellerName || 'Vendedor'),
+            reason: String(data.reason || ''),
+            startTime: typeof data.startTime === 'number' ? data.startTime : 0,
+            endTime: typeof data.endTime === 'number' ? data.endTime : 0,
+            durationSec: typeof data.durationSec === 'number' ? data.durationSec : 0,
+          };
+        });
+        list.sort((a, b) => b.endTime - a.endTime);
+        setPauseHistory(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, pauseHistoryPath);
+      }
+    );
+
+    const availableHistoryPath = `${storePath}/availableHistory`;
+    const unsubAvailableHistory = onSnapshot(
+      query(
+        collection(db, 'stores', activeStoreId, 'availableHistory'),
+        where('storeId', '==', activeStoreId),
+        limit(500)
+      ),
+      (snapshot) => {
+        const list: AvailableRecord[] = snapshot.docs.map((d) => {
+          const data = d.data();
+          return {
+            id: String(data.id || d.id),
+            sellerId: String(data.sellerId || ''),
+            sellerName: String(data.sellerName || 'Vendedor'),
+            startTime: typeof data.startTime === 'number' ? data.startTime : 0,
+            endTime: typeof data.endTime === 'number' ? data.endTime : 0,
+            durationSec: typeof data.durationSec === 'number' ? data.durationSec : 0,
+            exitReason:
+              data.exitReason === 'OFFLINE' ||
+              data.exitReason === 'PAUSE' ||
+              data.exitReason === 'ATTENDANCE'
+                ? data.exitReason
+                : 'OFFLINE',
+          };
+        });
+        list.sort((a, b) => b.endTime - a.endTime);
+        setAvailableHistory(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, availableHistoryPath);
+      }
+    );
+
+    return () => {
+      unsubStore();
+      unsubSellers();
+      unsubQueue();
+      unsubAttending();
+      unsubPaused();
+      unsubHistory();
+      unsubPauseHistory();
+      unsubAvailableHistory();
+    };
+  }, [authReady, user, activeStoreId, storeReady]);
+
+  // Load Store Members when Settings modal opens (quota-efficient on-demand read)
+  const isStoreOwner = Boolean(user && storeOwnerId && user.uid === storeOwnerId);
+
+  const loadStoreMembers = useCallback(async () => {
+    if (!activeStoreId || !isStoreOwner) {
+      setStoreMembers([]);
+      return;
+    }
+    const membersPath = `stores/${activeStoreId}/members`;
+    try {
+      const snap = await getDocs(
+        query(
+          collection(db, 'stores', activeStoreId, 'members'),
+          where('storeId', '==', activeStoreId),
+          limit(50)
+        )
+      );
+      setStoreMembers(
+        snap.docs.map((d) => {
+          const data = d.data();
+          return {
+            uid: String(data.uid || d.id),
+            storeId: String(data.storeId || activeStoreId),
+            role: data.role === 'manager' ? 'manager' : 'operator',
+            addedBy: String(data.addedBy || ''),
+          };
+        })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, membersPath);
+    }
+  }, [activeStoreId, isStoreOwner]);
+
+  useEffect(() => {
+    if (showSettingsModal && isStoreOwner) {
+      void loadStoreMembers();
+    }
+  }, [showSettingsModal, isStoreOwner, loadStoreMembers]);
 
   const getSellerById = (id: string) => allSellers.find((s) => s.id === id);
 
@@ -310,198 +739,532 @@ export default function App() {
     };
   }, [allSellers, history, attendingList, availableHistory, availableQueue, pauseHistory, pausedList, now]);
 
-  // Registro de saída da fila de disponíveis
-  const recordAvailableExit = (
+  // Helper para criar registro de saída da fila de disponíveis em um WriteBatch
+  const addAvailableExitToBatch = (
+    batch: ReturnType<typeof writeBatch>,
     sellerId: string,
     exitReason: AvailableRecord['exitReason'],
-    timestamp = Date.now()
+    timestamp: number
   ) => {
+    if (!activeStoreId) return;
     const queueEntry = availableQueue.find((q) => q.sellerId === sellerId);
-    if (queueEntry) {
-      const durationSec = Math.max(1, Math.floor((timestamp - queueEntry.joinedAt) / 1000));
-      const seller = getSellerById(sellerId);
-      const record: AvailableRecord = {
-        id: `avail_${timestamp}_${sellerId}`,
-        sellerId,
-        sellerName: seller ? seller.name : 'Vendedor',
-        startTime: queueEntry.joinedAt,
-        endTime: timestamp,
-        durationSec,
-        exitReason,
-      };
-      setAvailableHistory((prev) => [record, ...prev]);
-    }
+    if (!queueEntry) return;
+
+    const safeEnd = Math.max(queueEntry.joinedAt, timestamp);
+    const durationSec = Math.max(1, Math.floor((safeEnd - queueEntry.joinedAt) / 1000));
+    const seller = getSellerById(sellerId);
+    const recordId = sanitizeEntityId(`avail_${safeEnd}_${sellerId}`, 'avail');
+
+    batch.set(doc(db, 'stores', activeStoreId, 'availableHistory', recordId), {
+      id: recordId,
+      storeId: activeStoreId,
+      sellerId,
+      sellerName: clampString(
+        seller ? seller.name : 'Vendedor',
+        BLUEPRINT_LIMITS.SELLER_NAME_MAX,
+        'Vendedor'
+      ),
+      startTime: queueEntry.joinedAt,
+      endTime: safeEnd,
+      durationSec,
+      exitReason,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   };
 
-  // Registro de saída de pausa
-  const recordPauseExit = (sellerId: string, timestamp = Date.now()) => {
+  // Helper para criar registro de saída de pausa em um WriteBatch
+  const addPauseExitToBatch = (
+    batch: ReturnType<typeof writeBatch>,
+    sellerId: string,
+    timestamp: number
+  ) => {
+    if (!activeStoreId) return;
     const pauseEntry = pausedList.find((p) => p.sellerId === sellerId);
-    if (pauseEntry) {
-      const durationSec = Math.max(1, Math.floor((timestamp - pauseEntry.startTime) / 1000));
-      const seller = getSellerById(sellerId);
-      const record: PauseRecord = {
-        id: `pause_${timestamp}_${sellerId}`,
+    if (!pauseEntry) return;
+
+    const safeEnd = Math.max(pauseEntry.startTime, timestamp);
+    const durationSec = Math.max(1, Math.floor((safeEnd - pauseEntry.startTime) / 1000));
+    const seller = getSellerById(sellerId);
+    const recordId = sanitizeEntityId(`pause_${safeEnd}_${sellerId}`, 'pause');
+
+    batch.set(doc(db, 'stores', activeStoreId, 'pauseHistory', recordId), {
+      id: recordId,
+      storeId: activeStoreId,
+      sellerId,
+      sellerName: clampString(
+        seller ? seller.name : 'Vendedor',
+        BLUEPRINT_LIMITS.SELLER_NAME_MAX,
+        'Vendedor'
+      ),
+      reason: clampString(pauseEntry.reason, BLUEPRINT_LIMITS.PAUSE_REASON_MAX, 'Pausa'),
+      startTime: pauseEntry.startTime,
+      endTime: safeEnd,
+      durationSec,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  };
+
+  const handleEnterQueue = async (sellerId: string) => {
+    if (!activeStoreId || availableQueue.some((q) => q.sellerId === sellerId)) return;
+    const queuePath = `stores/${activeStoreId}/queue/${sellerId}`;
+    try {
+      await setDoc(doc(db, 'stores', activeStoreId, 'queue', sellerId), {
         sellerId,
-        sellerName: seller ? seller.name : 'Vendedor',
-        reason: pauseEntry.reason,
-        startTime: pauseEntry.startTime,
-        endTime: timestamp,
-        durationSec,
-      };
-      setPauseHistory((prev) => [record, ...prev]);
+        storeId: activeStoreId,
+        joinedAt: Date.now(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, queuePath);
     }
   };
 
-  const handleEnterQueue = (sellerId: string) => {
-    setAvailableQueue((prev) => {
-      if (prev.some((q) => q.sellerId === sellerId)) return prev;
-      return [...prev, { sellerId, joinedAt: Date.now() }];
-    });
-  };
-
-  const handleGoOffline = (sellerId: string) => {
-    recordAvailableExit(sellerId, 'OFFLINE');
-    setAvailableQueue((prev) => prev.filter((q) => q.sellerId !== sellerId));
-  };
-
-  const handleStartPause = (sellerId: string, reason: string) => {
+  const handleGoOffline = async (sellerId: string) => {
+    if (!activeStoreId) return;
     const timestamp = Date.now();
-    recordAvailableExit(sellerId, 'PAUSE', timestamp);
-    setAvailableQueue((prev) => prev.filter((q) => q.sellerId !== sellerId));
-    setPausedList((prev) => [
-      ...prev.filter((p) => p.sellerId !== sellerId),
-      { sellerId, reason, startTime: timestamp },
-    ]);
+    const batch = writeBatch(db);
+    addAvailableExitToBatch(batch, sellerId, 'OFFLINE', timestamp);
+    batch.delete(doc(db, 'stores', activeStoreId, 'queue', sellerId));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `stores/${activeStoreId}/queue/${sellerId}`);
+    }
+  };
+
+  const handleStartPause = async (sellerId: string, reason: string) => {
+    if (!activeStoreId) return;
+    const timestamp = Date.now();
+    const safeReason = clampString(reason, BLUEPRINT_LIMITS.PAUSE_REASON_MAX, 'Pausa');
+    const batch = writeBatch(db);
+    addAvailableExitToBatch(batch, sellerId, 'PAUSE', timestamp);
+    batch.delete(doc(db, 'stores', activeStoreId, 'queue', sellerId));
+    batch.set(doc(db, 'stores', activeStoreId, 'paused', sellerId), {
+      sellerId,
+      storeId: activeStoreId,
+      reason: safeReason,
+      startTime: timestamp,
+      updatedAt: serverTimestamp(),
+    });
     setPausingSellerId(null);
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `stores/${activeStoreId}/paused/${sellerId}`);
+    }
   };
 
-  const handleResumeFromPause = (sellerId: string) => {
+  const handleResumeFromPause = async (sellerId: string) => {
+    if (!activeStoreId) return;
     const timestamp = Date.now();
-    recordPauseExit(sellerId, timestamp);
-    setPausedList((prev) => prev.filter((p) => p.sellerId !== sellerId));
-    setAvailableQueue((prev) => [...prev, { sellerId, joinedAt: timestamp }]);
-  };
-
-  const handlePauseToOffline = (sellerId: string) => {
-    recordPauseExit(sellerId, Date.now());
-    setPausedList((prev) => prev.filter((p) => p.sellerId !== sellerId));
-  };
-
-  const handleStartAttendance = (sellerId: string) => {
-    const timestamp = Date.now();
-    recordAvailableExit(sellerId, 'ATTENDANCE', timestamp);
-    setAvailableQueue((prev) => prev.filter((q) => q.sellerId !== sellerId));
-    setAttendingList((prev) => {
-      if (prev.some((a) => a.sellerId === sellerId)) return prev;
-      return [...prev, { sellerId, startTime: timestamp }];
+    const batch = writeBatch(db);
+    addPauseExitToBatch(batch, sellerId, timestamp);
+    batch.delete(doc(db, 'stores', activeStoreId, 'paused', sellerId));
+    batch.set(doc(db, 'stores', activeStoreId, 'queue', sellerId), {
+      sellerId,
+      storeId: activeStoreId,
+      joinedAt: timestamp,
+      updatedAt: serverTimestamp(),
     });
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `stores/${activeStoreId}/queue/${sellerId}`);
+    }
   };
 
-  const handleConfirmFinish = (payload: {
+  const handlePauseToOffline = async (sellerId: string) => {
+    if (!activeStoreId) return;
+    const timestamp = Date.now();
+    const batch = writeBatch(db);
+    addPauseExitToBatch(batch, sellerId, timestamp);
+    batch.delete(doc(db, 'stores', activeStoreId, 'paused', sellerId));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `stores/${activeStoreId}/paused/${sellerId}`);
+    }
+  };
+
+  const handleStartAttendance = async (sellerId: string) => {
+    if (!activeStoreId || attendingList.some((a) => a.sellerId === sellerId)) return;
+    const timestamp = Date.now();
+    const batch = writeBatch(db);
+    addAvailableExitToBatch(batch, sellerId, 'ATTENDANCE', timestamp);
+    batch.delete(doc(db, 'stores', activeStoreId, 'queue', sellerId));
+    batch.set(doc(db, 'stores', activeStoreId, 'attending', sellerId), {
+      sellerId,
+      storeId: activeStoreId,
+      startTime: timestamp,
+      updatedAt: serverTimestamp(),
+    });
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.WRITE,
+        `stores/${activeStoreId}/attending/${sellerId}`
+      );
+    }
+  };
+
+  const handleConfirmFinish = async (payload: {
     outcomeType: OutcomeType;
     saleValue: number;
     saleItems: number;
     lossReason: string | null;
   }) => {
-    if (!finishingSession) return;
+    if (!finishingSession || !activeStoreId) return;
 
-    const endTime = Date.now();
-    const durationSec = Math.max(1, Math.floor((endTime - finishingSession.startTime) / 1000));
-    const seller = getSellerById(finishingSession.sellerId);
+    const session = finishingSession;
+    const endTime = Math.max(session.startTime, Date.now());
+    const durationSec = Math.max(1, Math.floor((endTime - session.startTime) / 1000));
+    const seller = getSellerById(session.sellerId);
+    const recordId = sanitizeEntityId(`att_${endTime}_${session.sellerId}`, 'att');
 
-    const record: AttendanceRecord = {
-      id: `att_${endTime}`,
-      sellerId: finishingSession.sellerId,
-      sellerName: seller ? seller.name : 'Vendedor',
-      startTime: finishingSession.startTime,
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'stores', activeStoreId, 'history', recordId), {
+      id: recordId,
+      storeId: activeStoreId,
+      sellerId: session.sellerId,
+      sellerName: clampString(
+        seller ? seller.name : 'Vendedor',
+        BLUEPRINT_LIMITS.SELLER_NAME_MAX,
+        'Vendedor'
+      ),
+      startTime: session.startTime,
       endTime,
       durationSec,
       sold: payload.outcomeType === 'SALE',
-      value: payload.saleValue,
-      items: payload.saleItems,
-      lossReason: payload.lossReason,
-    };
+      value: Math.max(0, Number.isFinite(payload.saleValue) ? payload.saleValue : 0),
+      items: Math.max(0, Number.isFinite(payload.saleItems) ? payload.saleItems : 0),
+      lossReason: payload.lossReason
+        ? clampString(payload.lossReason, BLUEPRINT_LIMITS.LOSS_REASON_MAX)
+        : null,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.delete(doc(db, 'stores', activeStoreId, 'attending', session.sellerId));
+    batch.set(doc(db, 'stores', activeStoreId, 'queue', session.sellerId), {
+      sellerId: session.sellerId,
+      storeId: activeStoreId,
+      joinedAt: endTime,
+      updatedAt: serverTimestamp(),
+    });
 
-    setHistory((prev) => [record, ...prev]);
-    setAttendingList((prev) => prev.filter((item) => item.sellerId !== finishingSession.sellerId));
-    setAvailableQueue((prev) => [
-      ...prev,
-      { sellerId: finishingSession.sellerId, joinedAt: endTime },
-    ]);
     setFinishingSession(null);
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `stores/${activeStoreId}/history/${recordId}`);
+    }
   };
 
-  const handleAddSeller = (trimmedName: string) => {
+  const handleAddSeller = async (trimmedName: string) => {
+    if (!activeStoreId) return;
+    const safeName = clampString(trimmedName, BLUEPRINT_LIMITS.SELLER_NAME_MAX);
+    if (!safeName) return;
+
     const nextLetter = String.fromCharCode(65 + (allSellers.length % 26));
-    const newSeller: Seller = {
-      id: `v_${Date.now()}`,
-      name: trimmedName,
-      shortName: trimmedName.split(' ')[0] || trimmedName,
-      code: nextLetter,
-      color: SELLER_BADGE_COLORS[allSellers.length % SELLER_BADGE_COLORS.length],
-    };
+    const maxOrder = allSellers.reduce((max, s) => Math.max(max, s.orderIndex ?? 0), -1);
+    const sellerId = sanitizeEntityId(`v_${Date.now()}`, 'v');
 
-    setAllSellers((prev) => [...prev, newSeller]);
+    try {
+      await setDoc(doc(db, 'stores', activeStoreId, 'sellers', sellerId), {
+        id: sellerId,
+        storeId: activeStoreId,
+        name: safeName,
+        shortName: clampString(
+          safeName.split(' ')[0] || safeName,
+          BLUEPRINT_LIMITS.SELLER_SHORT_NAME_MAX,
+          safeName
+        ),
+        code: nextLetter,
+        color: SELLER_BADGE_COLORS[allSellers.length % SELLER_BADGE_COLORS.length],
+        orderIndex: maxOrder + 1,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `stores/${activeStoreId}/sellers/${sellerId}`);
+    }
   };
 
-  const handleEditSeller = (sellerId: string, trimmedName: string) => {
-    setAllSellers((prev) =>
-      prev.map((s) =>
-        s.id === sellerId
-          ? {
-              ...s,
-              name: trimmedName,
-              shortName: trimmedName.split(' ')[0] || trimmedName,
-            }
-          : s
-      )
+  const handleEditSeller = async (sellerId: string, trimmedName: string) => {
+    if (!activeStoreId) return;
+    const safeName = clampString(trimmedName, BLUEPRINT_LIMITS.SELLER_NAME_MAX);
+    if (!safeName) return;
+
+    const safeShort = clampString(
+      safeName.split(' ')[0] || safeName,
+      BLUEPRINT_LIMITS.SELLER_SHORT_NAME_MAX,
+      safeName
     );
-    setHistory((prev) =>
-      prev.map((h) => (h.sellerId === sellerId ? { ...h, sellerName: trimmedName } : h))
+
+    const refsToUpdate: Array<{ col: 'history' | 'pauseHistory' | 'availableHistory'; id: string }> =
+      [];
+
+    history.forEach((h) => {
+      if (h.sellerId === sellerId) refsToUpdate.push({ col: 'history', id: h.id });
+    });
+    pauseHistory.forEach((p) => {
+      if (p.sellerId === sellerId) refsToUpdate.push({ col: 'pauseHistory', id: p.id });
+    });
+    availableHistory.forEach((a) => {
+      if (a.sellerId === sellerId) refsToUpdate.push({ col: 'availableHistory', id: a.id });
+    });
+
+    let batch = writeBatch(db);
+    let opCount = 0;
+
+    batch.update(doc(db, 'stores', activeStoreId, 'sellers', sellerId), {
+      name: safeName,
+      shortName: safeShort,
+      updatedAt: serverTimestamp(),
+    });
+    opCount += 1;
+
+    const batches: Array<ReturnType<typeof writeBatch>> = [batch];
+    for (const item of refsToUpdate) {
+      if (opCount >= 400) {
+        batch = writeBatch(db);
+        batches.push(batch);
+        opCount = 0;
+      }
+      batch.update(doc(db, 'stores', activeStoreId, item.col, item.id), {
+        sellerName: safeName,
+        updatedAt: serverTimestamp(),
+      });
+      opCount += 1;
+    }
+
+    try {
+      for (const b of batches) {
+        await b.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}/sellers/${sellerId}`);
+    }
+  };
+
+  const handleRemoveSeller = async (sellerId: string) => {
+    if (!activeStoreId) return;
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'stores', activeStoreId, 'sellers', sellerId));
+    batch.delete(doc(db, 'stores', activeStoreId, 'queue', sellerId));
+    batch.delete(doc(db, 'stores', activeStoreId, 'attending', sellerId));
+    batch.delete(doc(db, 'stores', activeStoreId, 'paused', sellerId));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `stores/${activeStoreId}/sellers/${sellerId}`);
+    }
+  };
+
+  const handleAddPauseType = async (pauseName: string) => {
+    if (!activeStoreId) return;
+    const cleaned = clampString(pauseName, BLUEPRINT_LIMITS.PAUSE_REASON_MAX);
+    if (!cleaned || pauseTypes.includes(cleaned)) return;
+    const nextList = sanitizeStringArray(
+      [...pauseTypes, cleaned],
+      BLUEPRINT_LIMITS.PAUSE_TYPES_MAX_ITEMS,
+      BLUEPRINT_LIMITS.PAUSE_REASON_MAX
     );
-    setPauseHistory((prev) =>
-      prev.map((p) => (p.sellerId === sellerId ? { ...p, sellerName: trimmedName } : p))
+    try {
+      await updateDoc(doc(db, 'stores', activeStoreId), {
+        pauseTypes: nextList,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
+  };
+
+  const handleRemovePauseType = async (pauseName: string) => {
+    if (!activeStoreId) return;
+    const nextList = pauseTypes.filter((p) => p !== pauseName);
+    try {
+      await updateDoc(doc(db, 'stores', activeStoreId), {
+        pauseTypes: nextList,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
+  };
+
+  const handleAddLossReason = async (reason: string) => {
+    if (!activeStoreId) return;
+    const cleaned = clampString(reason, BLUEPRINT_LIMITS.LOSS_REASON_MAX);
+    if (!cleaned || lossReasons.includes(cleaned)) return;
+    const nextList = sanitizeStringArray(
+      [...lossReasons, cleaned],
+      BLUEPRINT_LIMITS.LOSS_REASONS_MAX_ITEMS,
+      BLUEPRINT_LIMITS.LOSS_REASON_MAX
     );
-    setAvailableHistory((prev) =>
-      prev.map((a) => (a.sellerId === sellerId ? { ...a, sellerName: trimmedName } : a))
-    );
+    try {
+      await updateDoc(doc(db, 'stores', activeStoreId), {
+        lossReasons: nextList,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
   };
 
-  const handleRemoveSeller = (sellerId: string) => {
-    setAllSellers((prev) => prev.filter((s) => s.id !== sellerId));
-    setAvailableQueue((prev) => prev.filter((q) => q.sellerId !== sellerId));
-    setAttendingList((prev) => prev.filter((a) => a.sellerId !== sellerId));
-    setPausedList((prev) => prev.filter((p) => p.sellerId !== sellerId));
+  const handleRemoveLossReason = async (reason: string) => {
+    if (!activeStoreId) return;
+    const nextList = lossReasons.filter((r) => r !== reason);
+    try {
+      await updateDoc(doc(db, 'stores', activeStoreId), {
+        lossReasons: nextList,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
   };
 
-  const handleAddPauseType = (pauseName: string) => {
-    setPauseTypes((prev) => (prev.includes(pauseName) ? prev : [...prev, pauseName]));
+  const handleUpdateAdminCreds = async (creds: AdminCredentials) => {
+    if (!activeStoreId || !isStoreOwner) return;
+    const adminUser = clampString(creds.user, BLUEPRINT_LIMITS.ADMIN_CRED_MAX);
+    const adminPass = clampString(creds.pass, BLUEPRINT_LIMITS.ADMIN_CRED_MAX);
+    if (!adminUser || !adminPass) return;
+
+    try {
+      await updateDoc(doc(db, 'stores', activeStoreId), {
+        adminUser,
+        adminPass,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
   };
 
-  const handleRemovePauseType = (pauseName: string) => {
-    setPauseTypes((prev) => prev.filter((p) => p !== pauseName));
+  const handleUpdateStoreName = async (name: string) => {
+    if (!activeStoreId || !isStoreOwner) return;
+    const safeName = clampString(name, BLUEPRINT_LIMITS.STORE_NAME_MAX);
+    if (!safeName) return;
+
+    try {
+      await updateDoc(doc(db, 'stores', activeStoreId), {
+        name: safeName,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
   };
 
-  const handleAddLossReason = (reason: string) => {
-    setLossReasons((prev) => (prev.includes(reason) ? prev : [...prev, reason]));
+  const handleAddStoreMember = async (memberUid: string) => {
+    if (!activeStoreId || !user || !isStoreOwner || !isValidEntityId(memberUid)) return;
+    const memberPath = `stores/${activeStoreId}/members/${memberUid}`;
+    try {
+      await setDoc(doc(db, 'stores', activeStoreId, 'members', memberUid), {
+        uid: memberUid,
+        storeId: activeStoreId,
+        role: 'operator',
+        addedBy: user.uid,
+        createdAt: serverTimestamp(),
+      });
+      await loadStoreMembers();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, memberPath);
+    }
   };
 
-  const handleRemoveLossReason = (reason: string) => {
-    setLossReasons((prev) => prev.filter((r) => r !== reason));
+  const handleRemoveStoreMember = async (memberUid: string) => {
+    if (!activeStoreId || !isStoreOwner || !isValidEntityId(memberUid)) return;
+    const memberPath = `stores/${activeStoreId}/members/${memberUid}`;
+    try {
+      await deleteDoc(doc(db, 'stores', activeStoreId, 'members', memberUid));
+      await loadStoreMembers();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, memberPath);
+    }
   };
 
-  const handleResetDay = () => {
-    setAvailableQueue([]);
-    setAttendingList([]);
-    setPausedList([]);
-    setHistory([]);
-    setPauseHistory([]);
-    setAvailableHistory([]);
+  const handleSwitchStore = async (targetStoreId: string) => {
+    if (!user || !isValidEntityId(targetStoreId)) {
+      throw new Error('Código da loja inválido.');
+    }
+    const personalStoreId = sanitizeEntityId(`store_${user.uid}`, 'store');
+    if (targetStoreId === personalStoreId) {
+      await ensurePersonalStoreExists(user, personalStoreId);
+    } else {
+      const targetSnap = await getDoc(doc(db, 'stores', targetStoreId));
+      if (!targetSnap.exists()) {
+        throw new Error('Loja não encontrada.');
+      }
+    }
+
+    const profilePath = `users/${user.uid}/private/profile`;
+    try {
+      await updateDoc(doc(db, 'users', user.uid, 'private', 'profile'), {
+        activeStoreId: targetStoreId,
+        updatedAt: serverTimestamp(),
+      });
+      setActiveStoreId(targetStoreId);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, profilePath);
+    }
+  };
+
+  const handleResetDay = async () => {
+    if (!activeStoreId) return;
+    const refsToDelete = [
+      ...availableQueue.map((q) => doc(db, 'stores', activeStoreId, 'queue', q.sellerId)),
+      ...attendingList.map((a) => doc(db, 'stores', activeStoreId, 'attending', a.sellerId)),
+      ...pausedList.map((p) => doc(db, 'stores', activeStoreId, 'paused', p.sellerId)),
+      ...history.map((h) => doc(db, 'stores', activeStoreId, 'history', h.id)),
+      ...pauseHistory.map((p) => doc(db, 'stores', activeStoreId, 'pauseHistory', p.id)),
+      ...availableHistory.map((a) => doc(db, 'stores', activeStoreId, 'availableHistory', a.id)),
+    ];
+
     setShowResetConfirm(false);
+    if (refsToDelete.length === 0) return;
+
+    try {
+      for (let i = 0; i < refsToDelete.length; i += 400) {
+        const chunk = refsToDelete.slice(i, i + 400);
+        const batch = writeBatch(db);
+        chunk.forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `stores/${activeStoreId}`);
+    }
   };
 
-  if (!isAuthenticated) {
-    return <LoginScreen onSuccess={() => setIsAuthenticated(true)} />;
+  const handleSignOut = async () => {
+    await signOut(auth);
+  };
+
+  if (!authReady || !user) {
+    return <LoginScreen authReady={authReady} />;
+  }
+
+  if (!storeReady) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 gap-4 select-none">
+        <div className="w-16 h-16 rounded-2xl overflow-hidden border border-emerald-400/40 shadow-lg">
+          <img
+            src={LOGO_URL}
+            alt="TurnFlow"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-top"
+          />
+        </div>
+        <div className="flex items-center gap-2.5 text-emerald-400 font-bold text-base">
+          <Loader2 className="w-5 h-5 animate-spin" />
+          <span>Sincronizando TurnFlow na nuvem...</span>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -523,8 +1286,9 @@ export default function App() {
                 <span className="text-white">Turn</span>
                 <span className="text-emerald-400">Flow</span>
               </h1>
-              <span className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 rounded-full">
-                Loja Matriz
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-500/30 rounded-full">
+                <Cloud className="w-3 h-3 text-emerald-400" />
+                <span>{storeName}</span>
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5 font-mono">{formatClock(now)}</p>
@@ -596,8 +1360,8 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setIsAuthenticated(false)}
-            title="Bloquear tela / Sair"
+            onClick={() => void handleSignOut()}
+            title="Sair da conta Google"
             className="p-2 bg-slate-800 hover:bg-red-950/60 text-slate-300 hover:text-red-300 rounded-xl border border-slate-700 transition cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
@@ -698,7 +1462,7 @@ export default function App() {
 
                             <button
                               type="button"
-                              onClick={() => handleGoOffline(seller.id)}
+                              onClick={() => void handleGoOffline(seller.id)}
                               className="inline-flex items-center gap-0.5 text-[11px] text-slate-400 hover:text-rose-600 font-medium px-1 py-0.5 rounded transition cursor-pointer"
                             >
                               <UserMinus className="w-3 h-3" />
@@ -710,7 +1474,7 @@ export default function App() {
 
                       <button
                         type="button"
-                        onClick={() => handleStartAttendance(seller.id)}
+                        onClick={() => void handleStartAttendance(seller.id)}
                         className={`px-3 sm:px-3.5 py-2.5 rounded-xl font-extrabold text-xs sm:text-sm flex items-center gap-1.5 shrink-0 transition active:scale-95 cursor-pointer ${
                           isFirst
                             ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/25'
@@ -860,14 +1624,14 @@ export default function App() {
                   <div className="flex items-center gap-1.5 pl-2 border-l border-amber-500/50">
                     <button
                       type="button"
-                      onClick={() => handleResumeFromPause(pauseItem.sellerId)}
+                      onClick={() => void handleResumeFromPause(pauseItem.sellerId)}
                       className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs rounded-lg shadow-sm transition cursor-pointer"
                     >
                       Voltar p/ Fila
                     </button>
                     <button
                       type="button"
-                      onClick={() => handlePauseToOffline(pauseItem.sellerId)}
+                      onClick={() => void handlePauseToOffline(pauseItem.sellerId)}
                       title="Sair para Offline"
                       className="p-1.5 bg-amber-950/10 hover:bg-red-600 hover:text-white text-amber-950 rounded-lg transition cursor-pointer"
                     >
@@ -905,7 +1669,7 @@ export default function App() {
               <button
                 key={seller.id}
                 type="button"
-                onClick={() => handleEnterQueue(seller.id)}
+                onClick={() => void handleEnterQueue(seller.id)}
                 className="flex items-center gap-2.5 px-3.5 py-2.5 bg-slate-800 hover:bg-emerald-600/20 hover:border-emerald-500/60 border border-slate-700 rounded-xl transition active:scale-95 shrink-0 cursor-pointer group"
               >
                 <span
@@ -931,7 +1695,7 @@ export default function App() {
           seller={getSellerById(pausingSellerId)}
           pauseTypes={pauseTypes}
           onClose={() => setPausingSellerId(null)}
-          onSelectReason={(reason) => handleStartPause(pausingSellerId, reason)}
+          onSelectReason={(reason) => void handleStartPause(pausingSellerId, reason)}
         />
       )}
 
@@ -942,7 +1706,7 @@ export default function App() {
           lossReasons={lossReasons}
           now={now}
           onCancel={() => setFinishingSession(null)}
-          onConfirm={handleConfirmFinish}
+          onConfirm={(payload) => void handleConfirmFinish(payload)}
         />
       )}
 
@@ -969,22 +1733,32 @@ export default function App() {
           pauseTypes={pauseTypes}
           lossReasons={lossReasons}
           adminCreds={adminCreds}
+          storeId={activeStoreId}
+          storeName={storeName}
+          userUid={user.uid}
+          userEmail={user.email || ''}
+          isStoreOwner={isStoreOwner}
+          storeMembers={storeMembers}
           onClose={() => setShowSettingsModal(false)}
-          onAddSeller={handleAddSeller}
-          onEditSeller={handleEditSeller}
-          onRemoveSeller={handleRemoveSeller}
-          onAddPauseType={handleAddPauseType}
-          onRemovePauseType={handleRemovePauseType}
-          onAddLossReason={handleAddLossReason}
-          onRemoveLossReason={handleRemoveLossReason}
-          onUpdateAdminCreds={setAdminCreds}
+          onAddSeller={(name) => void handleAddSeller(name)}
+          onEditSeller={(id, name) => void handleEditSeller(id, name)}
+          onRemoveSeller={(id) => void handleRemoveSeller(id)}
+          onAddPauseType={(p) => void handleAddPauseType(p)}
+          onRemovePauseType={(p) => void handleRemovePauseType(p)}
+          onAddLossReason={(r) => void handleAddLossReason(r)}
+          onRemoveLossReason={(r) => void handleRemoveLossReason(r)}
+          onUpdateAdminCreds={(creds) => void handleUpdateAdminCreds(creds)}
+          onUpdateStoreName={(name) => void handleUpdateStoreName(name)}
+          onAddStoreMember={handleAddStoreMember}
+          onRemoveStoreMember={handleRemoveStoreMember}
+          onSwitchStore={handleSwitchStore}
         />
       )}
 
       {showResetConfirm && (
         <ResetConfirmModal
           onCancel={() => setShowResetConfirm(false)}
-          onConfirm={handleResetDay}
+          onConfirm={() => void handleResetDay()}
         />
       )}
     </div>

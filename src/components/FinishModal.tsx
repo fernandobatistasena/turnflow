@@ -36,14 +36,16 @@ export function FinishModal({
   const handleConfirm = () => {
     if (!outcomeType || isDisabled) return;
 
-    const parsedValue =
+    const rawValue =
       outcomeType === 'SALE' ? parseFloat(saleValue.replace(',', '.')) || 0 : 0;
-    const parsedItems = outcomeType === 'SALE' ? parseInt(saleItems, 10) || 1 : 0;
+    const parsedValue = Number.isFinite(rawValue) ? Math.max(0, rawValue) : 0;
+    const rawItems = outcomeType === 'SALE' ? parseInt(saleItems, 10) || 1 : 0;
+    const parsedItems = Number.isFinite(rawItems) ? Math.max(0, rawItems) : 0;
     const lossReason =
       outcomeType === 'LOSS'
         ? selectedLossReason === 'Outro motivo' && customLossNote.trim()
-          ? `Outro: ${customLossNote.trim()}`
-          : selectedLossReason || 'Não informado'
+          ? `Outro: ${customLossNote.trim()}`.slice(0, 120)
+          : (selectedLossReason || 'Não informado').slice(0, 120)
         : null;
 
     onConfirm({
@@ -163,6 +165,7 @@ export function FinishModal({
               {selectedLossReason === 'Outro motivo' && (
                 <input
                   type="text"
+                  maxLength={110}
                   value={customLossNote}
                   onChange={(e) => setCustomLossNote(e.target.value)}
                   placeholder="Descreva o motivo..."
