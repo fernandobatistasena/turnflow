@@ -21,6 +21,13 @@ export function formatCurrency(value: number): string {
   }).format(value || 0);
 }
 
+export function formatPA(value: number): string {
+  return new Intl.NumberFormat('pt-BR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(value || 0);
+}
+
 export function formatTimeShort(timestampMs: number): string {
   return new Date(timestampMs).toLocaleTimeString('pt-BR', {
     hour: '2-digit',

@@ -75,8 +75,10 @@ export interface DailyStats {
   totalSalesCount: number;
   totalLossesCount: number;
   totalRevenue: number;
+  totalItemsSold: number;
   conversionRate: number;
   averageTicket: number;
+  itemsPerSale: number;
 }
 
 export interface SellerTimerAnalytics {

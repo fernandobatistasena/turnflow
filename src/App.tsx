@@ -20,6 +20,7 @@ import {
   Clock,
   Cloud,
   Coffee,
+  Layers,
   Loader2,
   LogOut,
   Play,
@@ -65,7 +66,7 @@ import {
   StoreMember,
   TimerAnalytics,
 } from './types';
-import { formatClock, formatCurrency, formatDuration, formatTimeShort } from './utils/format';
+import { formatClock, formatCurrency, formatDuration, formatPA, formatTimeShort } from './utils/format';
 import {
   BLUEPRINT_LIMITS,
   clampString,
@@ -611,16 +612,20 @@ export default function App() {
     const sales = history.filter((h) => h.sold);
     const totalSalesCount = sales.length;
     const totalRevenue = sales.reduce((acc, curr) => acc + (curr.value || 0), 0);
+    const totalItemsSold = sales.reduce((acc, curr) => acc + (curr.items || 0), 0);
     const conversionRate = total > 0 ? Math.round((totalSalesCount / total) * 100) : 0;
     const averageTicket = totalSalesCount > 0 ? totalRevenue / totalSalesCount : 0;
+    const itemsPerSale = totalSalesCount > 0 ? totalItemsSold / totalSalesCount : 0;
 
     return {
       total,
       totalSalesCount,
       totalLossesCount: total - totalSalesCount,
       totalRevenue,
+      totalItemsSold,
       conversionRate,
       averageTicket,
+      itemsPerSale,
     };
   }, [history]);
 
@@ -1296,8 +1301,8 @@ export default function App() {
         </div>
 
         {/* INDICADORES RÁPIDOS DO DIA */}
-        <div className="hidden md:flex items-center gap-4 bg-slate-800/90 px-4 py-1.5 rounded-2xl border border-slate-700/80">
-          <div className="flex items-center gap-2 pr-4 border-r border-slate-700">
+        <div className="hidden md:flex items-center gap-3 lg:gap-4 bg-slate-800/90 px-4 py-1.5 rounded-2xl border border-slate-700/80">
+          <div className="flex items-center gap-2 pr-3 lg:pr-4 border-r border-slate-700">
             <Users className="w-4 h-4 text-blue-400" />
             <div>
               <span className="text-[10px] uppercase text-slate-400 block leading-none">
@@ -1306,7 +1311,7 @@ export default function App() {
               <span className="font-bold text-sm">{stats.total}</span>
             </div>
           </div>
-          <div className="flex items-center gap-2 pr-4 border-r border-slate-700">
+          <div className="flex items-center gap-2 pr-3 lg:pr-4 border-r border-slate-700">
             <ShoppingBag className="w-4 h-4 text-emerald-400" />
             <div>
               <span className="text-[10px] uppercase text-slate-400 block leading-none">
@@ -1315,7 +1320,7 @@ export default function App() {
               <span className="font-bold text-sm text-emerald-400">{stats.totalSalesCount}</span>
             </div>
           </div>
-          <div className="flex items-center gap-2 pr-4 border-r border-slate-700">
+          <div className="flex items-center gap-2 pr-3 lg:pr-4 border-r border-slate-700">
             <TrendingUp className="w-4 h-4 text-amber-400" />
             <div>
               <span className="text-[10px] uppercase text-slate-400 block leading-none">
@@ -1324,7 +1329,7 @@ export default function App() {
               <span className="font-bold text-sm text-amber-300">{stats.conversionRate}%</span>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 pr-3 lg:pr-4 border-r border-slate-700">
             <Award className="w-4 h-4 text-purple-400" />
             <div>
               <span className="text-[10px] uppercase text-slate-400 block leading-none">
@@ -1332,6 +1337,20 @@ export default function App() {
               </span>
               <span className="font-bold text-sm text-purple-300">
                 {formatCurrency(stats.averageTicket)}
+              </span>
+            </div>
+          </div>
+          <div
+            className="flex items-center gap-2"
+            title="P.A. — Peças por Atendimento (média de peças por venda)"
+          >
+            <Layers className="w-4 h-4 text-cyan-400" />
+            <div>
+              <span className="text-[10px] uppercase text-slate-400 block leading-none">
+                P.A.
+              </span>
+              <span className="font-bold text-sm text-cyan-300">
+                {formatPA(stats.itemsPerSale)}
               </span>
             </div>
           </div>

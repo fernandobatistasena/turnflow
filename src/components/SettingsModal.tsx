@@ -29,7 +29,7 @@ import {
   StoreMember,
   TimerAnalytics,
 } from '../types';
-import { formatCurrency, formatSecondsHuman, formatTimeShort } from '../utils/format';
+import { formatCurrency, formatPA, formatSecondsHuman, formatTimeShort } from '../utils/format';
 import { BLUEPRINT_LIMITS, isValidEntityId } from '../utils/validation';
 
 type SettingsTab = 'reports' | 'sellers' | 'pauses' | 'lossReasons' | 'security' | 'cloud';
@@ -653,7 +653,7 @@ export function SettingsModal({
 
               {reportTab === 'sales' && (
                 <div className="space-y-6">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                     <div className="p-4 bg-slate-50 border border-slate-200 rounded-2xl">
                       <span className="text-xs font-bold text-slate-500 uppercase">
                         Total Atend.
@@ -671,6 +671,25 @@ export function SettingsModal({
                       <p className="text-2xl font-black text-amber-700 mt-1">
                         {stats.conversionRate}%
                       </p>
+                    </div>
+                    <div className="p-4 bg-purple-50 border border-purple-200 rounded-2xl">
+                      <span className="text-xs font-bold text-purple-700 uppercase">
+                        Ticket Médio
+                      </span>
+                      <p className="text-xl font-black text-purple-700 mt-1 truncate">
+                        {formatCurrency(stats.averageTicket)}
+                      </p>
+                    </div>
+                    <div className="p-4 bg-cyan-50 border border-cyan-200 rounded-2xl">
+                      <span className="text-xs font-bold text-cyan-800 uppercase">
+                        P.A.
+                      </span>
+                      <p className="text-2xl font-black text-cyan-700 mt-1">
+                        {formatPA(stats.itemsPerSale)}
+                      </p>
+                      <span className="text-[11px] text-cyan-700">
+                        {stats.totalItemsSold} pç(s) / venda
+                      </span>
                     </div>
                     <div className="p-4 bg-blue-50 border border-blue-200 rounded-2xl">
                       <span className="text-xs font-bold text-blue-700 uppercase">Faturamento</span>
@@ -694,27 +713,37 @@ export function SettingsModal({
                             ? Math.round((sellerSales.length / sellerHistory.length) * 100)
                             : 0;
                         const rev = sellerSales.reduce((a, b) => a + (b.value || 0), 0);
+                        const sellerAvgTicket =
+                          sellerSales.length > 0 ? rev / sellerSales.length : 0;
+                        const itemsSold = sellerSales.reduce((a, b) => a + (b.items || 0), 0);
+                        const sellerPA =
+                          sellerSales.length > 0 ? itemsSold / sellerSales.length : 0;
 
                         return (
                           <div
                             key={seller.id}
-                            className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between"
+                            className="p-3 bg-white border border-slate-200 rounded-xl flex items-center justify-between gap-2"
                           >
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
                               <span
-                                className={`w-8 h-8 rounded-lg ${seller.color} text-white font-bold text-xs flex items-center justify-center`}
+                                className={`w-8 h-8 rounded-lg ${seller.color} text-white font-bold text-xs flex items-center justify-center shrink-0`}
                               >
                                 {seller.code}
                               </span>
-                              <div>
-                                <p className="font-bold text-sm text-slate-800">{seller.name}</p>
+                              <div className="min-w-0">
+                                <p className="font-bold text-sm text-slate-800 truncate">
+                                  {seller.name}
+                                </p>
                                 <p className="text-xs text-slate-500">
                                   {sellerHistory.length} atend. • {sellerSales.length} vendas (
                                   {conv}%)
                                 </p>
+                                <p className="text-[11px] font-semibold text-slate-600 mt-0.5">
+                                  Ticket: <span className="text-purple-700">{formatCurrency(sellerAvgTicket)}</span> • P.A.: <span className="text-cyan-700">{formatPA(sellerPA)}</span>
+                                </p>
                               </div>
                             </div>
-                            <span className="font-bold text-sm text-emerald-700">
+                            <span className="font-bold text-sm text-emerald-700 shrink-0">
                               {formatCurrency(rev)}
                             </span>
                           </div>
@@ -753,7 +782,9 @@ export function SettingsModal({
                               {item.sold ? (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-xs">
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                  Venda {item.value > 0 ? `• ${formatCurrency(item.value)}` : ''}
+                                  Venda
+                                  {item.items > 0 ? ` • ${item.items} pç` : ''}
+                                  {item.value > 0 ? ` • ${formatCurrency(item.value)}` : ''}
                                 </span>
                               ) : (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-100 text-rose-800 font-bold text-xs">
