@@ -1088,6 +1088,36 @@ export default function App() {
     }
   };
 
+  const handleEditPauseType = async (oldName: string, newName: string) => {
+    if (!activeStoreId) return;
+    const cleaned = clampString(newName, BLUEPRINT_LIMITS.PAUSE_REASON_MAX);
+    if (!cleaned || cleaned === oldName) return;
+    const mapped = pauseTypes.map((p) => (p === oldName ? cleaned : p));
+    const nextList = sanitizeStringArray(
+      mapped,
+      BLUEPRINT_LIMITS.PAUSE_TYPES_MAX_ITEMS,
+      BLUEPRINT_LIMITS.PAUSE_REASON_MAX
+    );
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'stores', activeStoreId), {
+      pauseTypes: nextList,
+      updatedAt: serverTimestamp(),
+    });
+    pausedList.forEach((p) => {
+      if (p.reason === oldName) {
+        batch.update(doc(db, 'stores', activeStoreId, 'paused', p.sellerId), {
+          reason: cleaned,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    });
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
+  };
+
   const handleRemovePauseType = async (pauseName: string) => {
     if (!activeStoreId) return;
     const nextList = pauseTypes.filter((p) => p !== pauseName);
@@ -1107,6 +1137,26 @@ export default function App() {
     if (!cleaned || lossReasons.includes(cleaned)) return;
     const nextList = sanitizeStringArray(
       [...lossReasons, cleaned],
+      BLUEPRINT_LIMITS.LOSS_REASONS_MAX_ITEMS,
+      BLUEPRINT_LIMITS.LOSS_REASON_MAX
+    );
+    try {
+      await updateDoc(doc(db, 'stores', activeStoreId), {
+        lossReasons: nextList,
+        updatedAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `stores/${activeStoreId}`);
+    }
+  };
+
+  const handleEditLossReason = async (oldReason: string, newReason: string) => {
+    if (!activeStoreId) return;
+    const cleaned = clampString(newReason, BLUEPRINT_LIMITS.LOSS_REASON_MAX);
+    if (!cleaned || cleaned === oldReason) return;
+    const mapped = lossReasons.map((r) => (r === oldReason ? cleaned : r));
+    const nextList = sanitizeStringArray(
+      mapped,
       BLUEPRINT_LIMITS.LOSS_REASONS_MAX_ITEMS,
       BLUEPRINT_LIMITS.LOSS_REASON_MAX
     );
@@ -1763,8 +1813,10 @@ export default function App() {
           onEditSeller={(id, name) => void handleEditSeller(id, name)}
           onRemoveSeller={(id) => void handleRemoveSeller(id)}
           onAddPauseType={(p) => void handleAddPauseType(p)}
+          onEditPauseType={(oldP, newP) => void handleEditPauseType(oldP, newP)}
           onRemovePauseType={(p) => void handleRemovePauseType(p)}
           onAddLossReason={(r) => void handleAddLossReason(r)}
+          onEditLossReason={(oldR, newR) => void handleEditLossReason(oldR, newR)}
           onRemoveLossReason={(r) => void handleRemoveLossReason(r)}
           onUpdateAdminCreds={(creds) => void handleUpdateAdminCreds(creds)}
           onUpdateStoreName={(name) => void handleUpdateStoreName(name)}

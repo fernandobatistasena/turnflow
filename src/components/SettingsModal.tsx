@@ -57,8 +57,10 @@ interface SettingsModalProps {
   onEditSeller: (sellerId: string, newName: string) => void;
   onRemoveSeller: (sellerId: string) => void;
   onAddPauseType: (pauseName: string) => void;
+  onEditPauseType: (oldName: string, newName: string) => void;
   onRemovePauseType: (pauseName: string) => void;
   onAddLossReason: (reason: string) => void;
+  onEditLossReason: (oldReason: string, newReason: string) => void;
   onRemoveLossReason: (reason: string) => void;
   onUpdateAdminCreds: (creds: AdminCredentials) => void;
   onUpdateStoreName: (name: string) => void;
@@ -89,8 +91,10 @@ export function SettingsModal({
   onEditSeller,
   onRemoveSeller,
   onAddPauseType,
+  onEditPauseType,
   onRemovePauseType,
   onAddLossReason,
+  onEditLossReason,
   onRemoveLossReason,
   onUpdateAdminCreds,
   onUpdateStoreName,
@@ -106,9 +110,14 @@ export function SettingsModal({
   const [editingSellerId, setEditingSellerId] = useState<string | null>(null);
   const [editingSellerName, setEditingSellerName] = useState('');
 
-  // Pauses & Loss reasons inputs
+  // Pauses & Loss reasons inputs and edit states
   const [newPauseTypeInput, setNewPauseTypeInput] = useState('');
+  const [editingPauseOriginal, setEditingPauseOriginal] = useState<string | null>(null);
+  const [editingPauseName, setEditingPauseName] = useState('');
+
   const [newLossReasonInput, setNewLossReasonInput] = useState('');
+  const [editingLossOriginal, setEditingLossOriginal] = useState<string | null>(null);
+  const [editingLossName, setEditingLossName] = useState('');
 
   // Admin credentials state
   const [editAdminUser, setEditAdminUser] = useState(adminCreds.user);
@@ -167,6 +176,24 @@ export function SettingsModal({
     if (!trimmed || pauseTypes.includes(trimmed)) return;
     onAddPauseType(trimmed);
     setNewPauseTypeInput('');
+  };
+
+  const handleSavePauseEdit = (oldName: string) => {
+    const trimmed = editingPauseName.trim();
+    if (!trimmed) return;
+    if (trimmed !== oldName && pauseTypes.includes(trimmed)) return;
+    onEditPauseType(oldName, trimmed);
+    setEditingPauseOriginal(null);
+    setEditingPauseName('');
+  };
+
+  const handleSaveLossEdit = (oldReason: string) => {
+    const trimmed = editingLossName.trim();
+    if (!trimmed) return;
+    if (trimmed !== oldReason && lossReasons.includes(trimmed)) return;
+    onEditLossReason(oldReason, trimmed);
+    setEditingLossOriginal(null);
+    setEditingLossName('');
   };
 
   const handleAddLossSubmit = (e: React.FormEvent) => {
@@ -942,21 +969,94 @@ export function SettingsModal({
                 </button>
               </form>
               <div className="space-y-2">
-                {pauseTypes.map((pauseName) => (
-                  <div
-                    key={pauseName}
-                    className="p-3.5 bg-amber-50/50 border border-amber-200 rounded-xl flex items-center justify-between"
-                  >
-                    <span className="font-bold text-slate-900">{pauseName}</span>
-                    <button
-                      type="button"
-                      onClick={() => onRemovePauseType(pauseName)}
-                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                {pauseTypes.map((pauseName) => {
+                  const isEditing = editingPauseOriginal === pauseName;
+                  return (
+                    <div
+                      key={pauseName}
+                      className="p-3.5 bg-amber-50/50 border border-amber-200 rounded-xl flex items-center justify-between gap-3"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex-1 min-w-0">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            maxLength={BLUEPRINT_LIMITS.PAUSE_REASON_MAX}
+                            autoFocus
+                            value={editingPauseName}
+                            onChange={(e) => setEditingPauseName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSavePauseEdit(pauseName);
+                              if (e.key === 'Escape') {
+                                setEditingPauseOriginal(null);
+                                setEditingPauseName('');
+                              }
+                            }}
+                            className="w-full px-3 py-2 bg-white border-2 border-amber-500 rounded-lg font-bold text-slate-900 focus:outline-none"
+                          />
+                        ) : (
+                          <span className="font-bold text-slate-900 break-words">
+                            {pauseName}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isEditing ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSavePauseEdit(pauseName)}
+                              title="Salvar alteração"
+                              className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg flex items-center gap-1 transition cursor-pointer"
+                            >
+                              <Check className="w-4 h-4" />
+                              <span>Salvar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPauseOriginal(null);
+                                setEditingPauseName('');
+                              }}
+                              title="Cancelar edição"
+                              className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingPauseOriginal(pauseName);
+                                setEditingPauseName(pauseName);
+                              }}
+                              title="Alterar tipo de pausa"
+                              className="p-2 text-slate-500 hover:text-amber-700 hover:bg-amber-100 rounded-lg transition cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingPauseOriginal === pauseName) {
+                                  setEditingPauseOriginal(null);
+                                  setEditingPauseName('');
+                                }
+                                onRemovePauseType(pauseName);
+                              }}
+                              title="Excluir tipo de pausa"
+                              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -982,21 +1082,92 @@ export function SettingsModal({
                 </button>
               </form>
               <div className="space-y-2">
-                {lossReasons.map((reason) => (
-                  <div
-                    key={reason}
-                    className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between"
-                  >
-                    <span className="font-bold text-slate-900">{reason}</span>
-                    <button
-                      type="button"
-                      onClick={() => onRemoveLossReason(reason)}
-                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                {lossReasons.map((reason) => {
+                  const isEditing = editingLossOriginal === reason;
+                  return (
+                    <div
+                      key={reason}
+                      className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between gap-3"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex-1 min-w-0">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            maxLength={BLUEPRINT_LIMITS.LOSS_REASON_MAX}
+                            autoFocus
+                            value={editingLossName}
+                            onChange={(e) => setEditingLossName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') handleSaveLossEdit(reason);
+                              if (e.key === 'Escape') {
+                                setEditingLossOriginal(null);
+                                setEditingLossName('');
+                              }
+                            }}
+                            className="w-full px-3 py-2 bg-white border-2 border-rose-500 rounded-lg font-bold text-slate-900 focus:outline-none"
+                          />
+                        ) : (
+                          <span className="font-bold text-slate-900 break-words">{reason}</span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {isEditing ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSaveLossEdit(reason)}
+                              title="Salvar alteração"
+                              className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-lg flex items-center gap-1 transition cursor-pointer"
+                            >
+                              <Check className="w-4 h-4" />
+                              <span>Salvar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingLossOriginal(null);
+                                setEditingLossName('');
+                              }}
+                              title="Cancelar edição"
+                              className="p-2 text-slate-500 hover:text-slate-800 hover:bg-slate-200 rounded-lg transition cursor-pointer"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingLossOriginal(reason);
+                                setEditingLossName(reason);
+                              }}
+                              title="Alterar motivo"
+                              className="p-2 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingLossOriginal === reason) {
+                                  setEditingLossOriginal(null);
+                                  setEditingLossName('');
+                                }
+                                onRemoveLossReason(reason);
+                              }}
+                              title="Excluir motivo"
+                              className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
