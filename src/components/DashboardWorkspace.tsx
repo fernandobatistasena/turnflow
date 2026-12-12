@@ -19,7 +19,6 @@ import {
   Target,
   Trash2,
   TrendingUp,
-  UserPlus,
   Users,
   X,
   XCircle,
@@ -32,7 +31,6 @@ import {
   PausedSession,
   PauseRecord,
   Seller,
-  StoreMember,
   TimerAnalytics,
 } from '../types';
 import {
@@ -43,7 +41,7 @@ import {
   formatSecondsHuman,
   formatTimeShort,
 } from '../utils/format';
-import { BLUEPRINT_LIMITS, isValidEntityId } from '../utils/validation';
+import { BLUEPRINT_LIMITS } from '../utils/validation';
 
 export type WorkspaceSection =
   | 'overview'
@@ -70,7 +68,6 @@ interface DashboardWorkspaceProps {
   userUid: string;
   userEmail: string;
   isStoreOwner: boolean;
-  storeMembers: StoreMember[];
   onBackToQueue: () => void;
   onAddSeller: (name: string, goalValue: number) => void;
   onEditSeller: (sellerId: string, newName: string, goalValue: number) => void;
@@ -83,9 +80,6 @@ interface DashboardWorkspaceProps {
   onRemoveLossReason: (reason: string) => void;
   onUpdateAdminCreds: (creds: AdminCredentials) => void;
   onUpdateStoreName: (name: string) => void;
-  onAddStoreMember: (memberUid: string) => Promise<void>;
-  onRemoveStoreMember: (memberUid: string) => Promise<void>;
-  onSwitchStore: (targetStoreId: string) => Promise<void>;
 }
 
 const SECTION_LABELS: Record<WorkspaceSection, string> = {
@@ -121,7 +115,6 @@ export function DashboardWorkspace({
   userUid,
   userEmail,
   isStoreOwner,
-  storeMembers,
   onBackToQueue,
   onAddSeller,
   onEditSeller,
@@ -134,9 +127,6 @@ export function DashboardWorkspace({
   onRemoveLossReason,
   onUpdateAdminCreds,
   onUpdateStoreName,
-  onAddStoreMember,
-  onRemoveStoreMember,
-  onSwitchStore,
 }: DashboardWorkspaceProps) {
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('overview');
   const [selectedSellerId, setSelectedSellerId] = useState<string>('ALL');
@@ -167,10 +157,6 @@ export function DashboardWorkspace({
   // Cloud & devices tab state
   const [editStoreName, setEditStoreName] = useState(storeName);
   const [storeNameSaved, setStoreNameSaved] = useState(false);
-  const [newMemberUid, setNewMemberUid] = useState('');
-  const [targetStoreInput, setTargetStoreInput] = useState('');
-  const [cloudFeedback, setCloudFeedback] = useState('');
-  const [cloudError, setCloudError] = useState('');
   const [copiedKey, setCopiedKey] = useState<'store' | 'uid' | null>(null);
 
   useEffect(() => {
@@ -2073,147 +2059,6 @@ export function DashboardWorkspace({
                   )}
                 </form>
               )}
-
-              {isStoreOwner && (
-                <div className="p-5 rounded-xl bg-white border border-slate-200 space-y-3">
-                  <div>
-                    <h4 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
-                      <UserPlus className="w-4 h-4 text-emerald-600" />
-                      <span>Autorizar Outro Tablet / Conta Google</span>
-                    </h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Para usar a mesma conta Google em vários tablets, basta entrar com ela. Se
-                      outro dispositivo usar uma conta Google diferente, cole o UID dele abaixo:
-                    </p>
-                  </div>
-
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      setCloudError('');
-                      setCloudFeedback('');
-                      const trimmed = newMemberUid.trim();
-                      if (!isValidEntityId(trimmed)) {
-                        setCloudError('UID inválido. Copie o UID exibido no outro dispositivo.');
-                        return;
-                      }
-                      try {
-                        await onAddStoreMember(trimmed);
-                        setNewMemberUid('');
-                        setCloudFeedback('Dispositivo autorizado com sucesso!');
-                      } catch {
-                        setCloudError('Não foi possível autorizar este UID.');
-                      }
-                    }}
-                    className="flex flex-col sm:flex-row gap-2"
-                  >
-                    <input
-                      type="text"
-                      maxLength={BLUEPRINT_LIMITS.ID_MAX_LEN}
-                      value={newMemberUid}
-                      onChange={(e) => setNewMemberUid(e.target.value)}
-                      placeholder="Cole o UID do outro dispositivo..."
-                      className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs"
-                    />
-                    <button
-                      type="submit"
-                      className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm rounded-lg cursor-pointer shrink-0"
-                    >
-                      Autorizar Acesso
-                    </button>
-                  </form>
-
-                  {storeMembers.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      <span className="text-[11px] font-bold uppercase text-slate-500 block">
-                        Operadores Autorizados ({storeMembers.length})
-                      </span>
-                      {storeMembers.map((member) => (
-                        <div
-                          key={member.uid}
-                          className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-2"
-                        >
-                          <code className="text-xs font-mono text-slate-700 truncate">
-                            {member.uid}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => void onRemoveStoreMember(member.uid)}
-                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
-                            title="Revogar acesso"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div className="p-5 rounded-xl bg-white border border-slate-200 space-y-3">
-                <div>
-                  <h4 className="font-extrabold text-slate-900 text-sm">
-                    Conectar a Outra Loja Existente
-                  </h4>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Depois que o proprietário autorizar seu UID, informe o Código da Loja (Store
-                    ID) abaixo para sincronizar com ela:
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setCloudError('');
-                    setCloudFeedback('');
-                    const trimmed = targetStoreInput.trim();
-                    if (!isValidEntityId(trimmed)) {
-                      setCloudError('Código da Loja inválido.');
-                      return;
-                    }
-                    try {
-                      await onSwitchStore(trimmed);
-                      setTargetStoreInput('');
-                      setCloudFeedback('Conectado à nova loja na nuvem!');
-                    } catch {
-                      setCloudError(
-                        'Sem permissão para acessar este Código de Loja. Peça ao proprietário para autorizar seu UID primeiro.'
-                      );
-                    }
-                  }}
-                  className="flex flex-col sm:flex-row gap-2"
-                >
-                  <input
-                    type="text"
-                    maxLength={BLUEPRINT_LIMITS.ID_MAX_LEN}
-                    value={targetStoreInput}
-                    onChange={(e) => setTargetStoreInput(e.target.value)}
-                    placeholder="Cole o Código da Loja (Store ID)..."
-                    className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg font-mono text-xs"
-                  />
-                  <button
-                    type="submit"
-                    className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm rounded-lg cursor-pointer shrink-0"
-                  >
-                    Conectar
-                  </button>
-                  {storeId !== `store_${userUid}` && (
-                    <button
-                      type="button"
-                      onClick={() => void onSwitchStore(`store_${userUid}`)}
-                      className="px-4 py-2.5 bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold text-sm rounded-lg cursor-pointer shrink-0"
-                    >
-                      Minha Loja
-                    </button>
-                  )}
-                </form>
-
-                {cloudError && <p className="text-xs font-bold text-rose-600">{cloudError}</p>}
-                {cloudFeedback && (
-                  <p className="text-xs font-bold text-emerald-700">{cloudFeedback}</p>
-                )}
-              </div>
             </div>
           )}
         </main>

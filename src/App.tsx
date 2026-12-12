@@ -1442,7 +1442,6 @@ export default function App() {
         userUid={user.uid}
         userEmail={user.email || ''}
         isStoreOwner={isStoreOwner}
-        storeMembers={storeMembers}
         onBackToQueue={() => setActiveView('queue')}
         onAddSeller={(name, goalValue) => void handleAddSeller(name, goalValue)}
         onEditSeller={(id, name, goalValue) => void handleEditSeller(id, name, goalValue)}
@@ -1455,9 +1454,6 @@ export default function App() {
         onRemoveLossReason={(r) => void handleRemoveLossReason(r)}
         onUpdateAdminCreds={(creds) => void handleUpdateAdminCreds(creds)}
         onUpdateStoreName={(name) => void handleUpdateStoreName(name)}
-        onAddStoreMember={handleAddStoreMember}
-        onRemoveStoreMember={handleRemoveStoreMember}
-        onSwitchStore={handleSwitchStore}
       />
     );
   }
