@@ -106,7 +106,7 @@ service cloud.firestore {
 
     function isValidSeller(data, storeId, sellerId) {
       return data.keys().hasAll(['id', 'storeId', 'name', 'shortName', 'code', 'color', 'orderIndex', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['id', 'storeId', 'name', 'shortName', 'code', 'color', 'orderIndex', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'storeId', 'name', 'shortName', 'code', 'color', 'orderIndex', 'goalValue', 'createdAt', 'updatedAt'])
         && data.id == sellerId
         && data.storeId == storeId
         && isValidId(data.id)
@@ -117,6 +117,7 @@ service cloud.firestore {
         && isValidString(data.color, 1, 40)
         && (data.orderIndex is int || data.orderIndex is float)
         && data.orderIndex >= 0
+        && (!('goalValue' in data) || ((data.goalValue is int || data.goalValue is float) && data.goalValue >= 0 && data.goalValue <= 100000000))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -347,7 +348,7 @@ service cloud.firestore {
           && isStoreMember(storeId)
           && (
             isAdmin() ||
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'code', 'color', 'orderIndex', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'shortName', 'code', 'color', 'orderIndex', 'goalValue', 'updatedAt'])
           );
         allow delete: if isSignedIn() && isValidId(storeId) && isValidId(sellerId) && isStoreMember(storeId);
       }

@@ -1,11 +1,11 @@
 import { AdminCredentials, Seller } from './types';
 
 export const INITIAL_SELLERS: Seller[] = [
-  { id: 'v1', name: 'Ana (Vendedora A)', shortName: 'Ana', code: 'A', color: 'bg-blue-600' },
-  { id: 'v2', name: 'Bruno (Vendedor B)', shortName: 'Bruno', code: 'B', color: 'bg-emerald-600' },
-  { id: 'v3', name: 'Carla (Vendedora C)', shortName: 'Carla', code: 'C', color: 'bg-purple-600' },
-  { id: 'v4', name: 'Diego (Vendedor D)', shortName: 'Diego', code: 'D', color: 'bg-amber-600' },
-  { id: 'v5', name: 'Elena (Vendedora E)', shortName: 'Elena', code: 'E', color: 'bg-rose-600' },
+  { id: 'v1', name: 'Ana (Vendedora A)', shortName: 'Ana', code: 'A', color: 'bg-blue-600', goalValue: 2000 },
+  { id: 'v2', name: 'Bruno (Vendedor B)', shortName: 'Bruno', code: 'B', color: 'bg-emerald-600', goalValue: 2000 },
+  { id: 'v3', name: 'Carla (Vendedora C)', shortName: 'Carla', code: 'C', color: 'bg-purple-600', goalValue: 2000 },
+  { id: 'v4', name: 'Diego (Vendedor D)', shortName: 'Diego', code: 'D', color: 'bg-amber-600', goalValue: 2000 },
+  { id: 'v5', name: 'Elena (Vendedora E)', shortName: 'Elena', code: 'E', color: 'bg-rose-600', goalValue: 2000 },
 ];
 
 export const SELLER_BADGE_COLORS = [

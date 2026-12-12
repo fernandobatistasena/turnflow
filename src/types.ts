@@ -5,6 +5,7 @@ export interface Seller {
   code: string;
   color: string;
   orderIndex?: number;
+  goalValue?: number;
 }
 
 export interface StoreMember {
@@ -76,26 +77,46 @@ export interface DailyStats {
   totalLossesCount: number;
   totalRevenue: number;
   totalItemsSold: number;
+  totalGoal: number;
+  goalProgressPct: number;
   conversionRate: number;
   averageTicket: number;
   itemsPerSale: number;
 }
 
+export interface LossReasonBreakdown {
+  reason: string;
+  count: number;
+  pct: number;
+}
+
 export interface SellerTimerAnalytics {
   seller: Seller;
   currentStatus: string;
+  goalValue: number;
+  revenue: number;
+  goalProgressPct: number;
   attendCount: number;
+  salesCount: number;
+  lossesCount: number;
+  conversionRate: number;
+  itemsSold: number;
+  averageTicket: number;
+  itemsPerSale: number;
   totalAttendSec: number;
   tmaSec: number;
   tmaSalesSec: number;
   tmaLossSec: number;
   totalAvailableSec: number;
+  workedFloorSec: number;
   totalPauseSec: number;
   pauseCount: number;
   totalLoggedSec: number;
   attendPct: number;
   availablePct: number;
   pausePct: number;
+  shiftEfficiencyPct: number;
+  lossReasons: LossReasonBreakdown[];
 }
 
 export interface PauseReasonSummary {
@@ -108,7 +129,13 @@ export interface TimerAnalytics {
   perSeller: SellerTimerAnalytics[];
   storeTotalAttendSec: number;
   storeTotalAvailableSec: number;
+  storeWorkedFloorSec: number;
   storeTotalPauseSec: number;
+  storeTotalLoggedSec: number;
+  storeEfficiencyPct: number;
   storeTmaSec: number;
+  storeTmaSalesSec: number;
+  storeTmaLossSec: number;
   pauseByReason: PauseReasonSummary[];
+  lossByReason: LossReasonBreakdown[];
 }

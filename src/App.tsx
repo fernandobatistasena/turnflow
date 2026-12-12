@@ -36,11 +36,11 @@ import {
   Users,
 } from 'lucide-react';
 import { AdminLoginModal } from './components/AdminLoginModal';
+import { DashboardWorkspace } from './components/DashboardWorkspace';
 import { FinishModal } from './components/FinishModal';
 import { LoginScreen } from './components/LoginScreen';
 import { PauseModal } from './components/PauseModal';
 import { ResetConfirmModal } from './components/ResetConfirmModal';
-import { SettingsModal } from './components/SettingsModal';
 import {
   DEFAULT_ADMIN_CREDS,
   INITIAL_LOSS_REASONS,
@@ -57,6 +57,7 @@ import {
   AttendingSession,
   AvailableRecord,
   DailyStats,
+  LossReasonBreakdown,
   OutcomeType,
   PausedSession,
   PauseReasonSummary,
@@ -120,11 +121,11 @@ export default function App() {
   const [pauseHistory, setPauseHistory] = useState<PauseRecord[]>([]);
   const [availableHistory, setAvailableHistory] = useState<AvailableRecord[]>([]);
 
-  // Modais
+  // Navegação e Modais
+  const [activeView, setActiveView] = useState<'queue' | 'dashboard'>('queue');
   const [pausingSellerId, setPausingSellerId] = useState<string | null>(null);
   const [finishingSession, setFinishingSession] = useState<AttendingSession | null>(null);
   const [showAdminLoginModal, setShowAdminLoginModal] = useState(false);
-  const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
 
   // Auth Readiness Gate
@@ -235,6 +236,10 @@ export default function App() {
             code: safeCode,
             color: safeColor,
             orderIndex: index,
+            goalValue:
+              typeof seller.goalValue === 'number' && seller.goalValue >= 0
+                ? seller.goalValue
+                : 0,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
@@ -393,6 +398,8 @@ export default function App() {
             code: String(data.code || 'V'),
             color: String(data.color || 'bg-blue-600'),
             orderIndex: typeof data.orderIndex === 'number' ? data.orderIndex : 0,
+            goalValue:
+              typeof data.goalValue === 'number' && data.goalValue >= 0 ? data.goalValue : 0,
           };
         });
         list.sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
@@ -591,10 +598,10 @@ export default function App() {
   }, [activeStoreId, isStoreOwner]);
 
   useEffect(() => {
-    if (showSettingsModal && isStoreOwner) {
+    if (activeView === 'dashboard' && isStoreOwner) {
       void loadStoreMembers();
     }
-  }, [showSettingsModal, isStoreOwner, loadStoreMembers]);
+  }, [activeView, isStoreOwner, loadStoreMembers]);
 
   const getSellerById = (id: string) => allSellers.find((s) => s.id === id);
 
@@ -613,6 +620,11 @@ export default function App() {
     const totalSalesCount = sales.length;
     const totalRevenue = sales.reduce((acc, curr) => acc + (curr.value || 0), 0);
     const totalItemsSold = sales.reduce((acc, curr) => acc + (curr.items || 0), 0);
+    const totalGoal = allSellers.reduce(
+      (acc, seller) => acc + (typeof seller.goalValue === 'number' ? seller.goalValue : 0),
+      0
+    );
+    const goalProgressPct = totalGoal > 0 ? Math.round((totalRevenue / totalGoal) * 100) : 0;
     const conversionRate = total > 0 ? Math.round((totalSalesCount / total) * 100) : 0;
     const averageTicket = totalSalesCount > 0 ? totalRevenue / totalSalesCount : 0;
     const itemsPerSale = totalSalesCount > 0 ? totalItemsSold / totalSalesCount : 0;
@@ -623,11 +635,13 @@ export default function App() {
       totalLossesCount: total - totalSalesCount,
       totalRevenue,
       totalItemsSold,
+      totalGoal,
+      goalProgressPct,
       conversionRate,
       averageTicket,
       itemsPerSale,
     };
-  }, [history]);
+  }, [history, allSellers]);
 
   const timerAnalytics: TimerAnalytics = useMemo(() => {
     const perSeller = allSellers.map((seller) => {
@@ -648,6 +662,17 @@ export default function App() {
 
       const salesAttends = sellerAttends.filter((h) => h.sold);
       const lossAttends = sellerAttends.filter((h) => !h.sold);
+      const salesCount = salesAttends.length;
+      const lossesCount = lossAttends.length;
+      const conversionRate =
+        sellerAttends.length > 0 ? Math.round((salesCount / sellerAttends.length) * 100) : 0;
+      const revenue = salesAttends.reduce((acc, h) => acc + (h.value || 0), 0);
+      const itemsSold = salesAttends.reduce((acc, h) => acc + (h.items || 0), 0);
+      const averageTicket = salesCount > 0 ? revenue / salesCount : 0;
+      const itemsPerSale = salesCount > 0 ? itemsSold / salesCount : 0;
+      const goalValue = typeof seller.goalValue === 'number' ? seller.goalValue : 0;
+      const goalProgressPct = goalValue > 0 ? Math.round((revenue / goalValue) * 100) : 0;
+
       const tmaSalesSec =
         salesAttends.length > 0
           ? Math.round(
@@ -661,6 +686,19 @@ export default function App() {
             )
           : 0;
 
+      const sellerLossMap: Record<string, number> = {};
+      lossAttends.forEach((h) => {
+        const key = (h.lossReason || 'Não especificado').trim() || 'Não especificado';
+        sellerLossMap[key] = (sellerLossMap[key] || 0) + 1;
+      });
+      const sellerLossReasons: LossReasonBreakdown[] = Object.entries(sellerLossMap)
+        .map(([reason, count]) => ({
+          reason,
+          count,
+          pct: lossesCount > 0 ? Math.round((count / lossesCount) * 100) : 0,
+        }))
+        .sort((a, b) => b.count - a.count);
+
       const sellerAvailRecords = availableHistory.filter((a) => a.sellerId === seller.id);
       const completedAvailSec = sellerAvailRecords.reduce((acc, a) => acc + (a.durationSec || 0), 0);
       const activeAvail = availableQueue.find((q) => q.sellerId === seller.id);
@@ -668,6 +706,7 @@ export default function App() {
         ? Math.max(0, Math.floor((now - activeAvail.joinedAt) / 1000))
         : 0;
       const totalAvailableSec = completedAvailSec + activeAvailSec;
+      const workedFloorSec = totalAttendSec + totalAvailableSec;
 
       const sellerPauseRecords = pauseHistory.filter((p) => p.sellerId === seller.id);
       const completedPauseSec = sellerPauseRecords.reduce((acc, p) => acc + (p.durationSec || 0), 0);
@@ -684,6 +723,8 @@ export default function App() {
       const availablePct =
         totalLoggedSec > 0 ? Math.round((totalAvailableSec / totalLoggedSec) * 100) : 0;
       const pausePct = totalLoggedSec > 0 ? Math.round((totalPauseSec / totalLoggedSec) * 100) : 0;
+      const shiftEfficiencyPct =
+        totalLoggedSec > 0 ? Math.round((workedFloorSec / totalLoggedSec) * 100) : 0;
 
       let currentStatus = 'Offline';
       if (activeAttend) currentStatus = 'Em Atendimento';
@@ -693,27 +734,54 @@ export default function App() {
       return {
         seller,
         currentStatus,
+        goalValue,
+        revenue,
+        goalProgressPct,
         attendCount: sellerAttends.length,
+        salesCount,
+        lossesCount,
+        conversionRate,
+        itemsSold,
+        averageTicket,
+        itemsPerSale,
         totalAttendSec,
         tmaSec,
         tmaSalesSec,
         tmaLossSec,
         totalAvailableSec,
+        workedFloorSec,
         totalPauseSec,
         pauseCount,
         totalLoggedSec,
         attendPct,
         availablePct,
         pausePct,
+        shiftEfficiencyPct,
+        lossReasons: sellerLossReasons,
       };
     });
 
     const storeTotalAttendSec = perSeller.reduce((acc, s) => acc + s.totalAttendSec, 0);
     const storeTotalAvailableSec = perSeller.reduce((acc, s) => acc + s.totalAvailableSec, 0);
+    const storeWorkedFloorSec = storeTotalAttendSec + storeTotalAvailableSec;
     const storeTotalPauseSec = perSeller.reduce((acc, s) => acc + s.totalPauseSec, 0);
+    const storeTotalLoggedSec = storeWorkedFloorSec + storeTotalPauseSec;
+    const storeEfficiencyPct =
+      storeTotalLoggedSec > 0 ? Math.round((storeWorkedFloorSec / storeTotalLoggedSec) * 100) : 0;
+
     const completedHistoryTotalSec = history.reduce((acc, h) => acc + (h.durationSec || 0), 0);
     const storeTmaSec =
       history.length > 0 ? Math.round(completedHistoryTotalSec / history.length) : 0;
+    const storeSales = history.filter((h) => h.sold);
+    const storeLosses = history.filter((h) => !h.sold);
+    const storeTmaSalesSec =
+      storeSales.length > 0
+        ? Math.round(storeSales.reduce((acc, h) => acc + (h.durationSec || 0), 0) / storeSales.length)
+        : 0;
+    const storeTmaLossSec =
+      storeLosses.length > 0
+        ? Math.round(storeLosses.reduce((acc, h) => acc + (h.durationSec || 0), 0) / storeLosses.length)
+        : 0;
 
     const pauseByReasonMap: Record<string, PauseReasonSummary> = {};
     pauseHistory.forEach((p) => {
@@ -734,13 +802,32 @@ export default function App() {
 
     const pauseByReason = Object.values(pauseByReasonMap).sort((a, b) => b.totalSec - a.totalSec);
 
+    const storeLossMap: Record<string, number> = {};
+    storeLosses.forEach((h) => {
+      const key = (h.lossReason || 'Não especificado').trim() || 'Não especificado';
+      storeLossMap[key] = (storeLossMap[key] || 0) + 1;
+    });
+    const lossByReason: LossReasonBreakdown[] = Object.entries(storeLossMap)
+      .map(([reason, count]) => ({
+        reason,
+        count,
+        pct: storeLosses.length > 0 ? Math.round((count / storeLosses.length) * 100) : 0,
+      }))
+      .sort((a, b) => b.count - a.count);
+
     return {
       perSeller,
       storeTotalAttendSec,
       storeTotalAvailableSec,
+      storeWorkedFloorSec,
       storeTotalPauseSec,
+      storeTotalLoggedSec,
+      storeEfficiencyPct,
       storeTmaSec,
+      storeTmaSalesSec,
+      storeTmaLossSec,
       pauseByReason,
+      lossByReason,
     };
   }, [allSellers, history, attendingList, availableHistory, availableQueue, pauseHistory, pausedList, now]);
 
@@ -968,11 +1055,15 @@ export default function App() {
     }
   };
 
-  const handleAddSeller = async (trimmedName: string) => {
+  const handleAddSeller = async (trimmedName: string, goalValue = 0) => {
     if (!activeStoreId) return;
     const safeName = clampString(trimmedName, BLUEPRINT_LIMITS.SELLER_NAME_MAX);
     if (!safeName) return;
 
+    const safeGoal =
+      Number.isFinite(goalValue) && goalValue >= 0
+        ? Math.min(100000000, Math.round(goalValue * 100) / 100)
+        : 0;
     const nextLetter = String.fromCharCode(65 + (allSellers.length % 26));
     const maxOrder = allSellers.reduce((max, s) => Math.max(max, s.orderIndex ?? 0), -1);
     const sellerId = sanitizeEntityId(`v_${Date.now()}`, 'v');
@@ -990,6 +1081,7 @@ export default function App() {
         code: nextLetter,
         color: SELLER_BADGE_COLORS[allSellers.length % SELLER_BADGE_COLORS.length],
         orderIndex: maxOrder + 1,
+        goalValue: safeGoal,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -998,10 +1090,17 @@ export default function App() {
     }
   };
 
-  const handleEditSeller = async (sellerId: string, trimmedName: string) => {
+  const handleEditSeller = async (sellerId: string, trimmedName: string, goalValue = 0) => {
     if (!activeStoreId) return;
     const safeName = clampString(trimmedName, BLUEPRINT_LIMITS.SELLER_NAME_MAX);
     if (!safeName) return;
+
+    const safeGoal =
+      Number.isFinite(goalValue) && goalValue >= 0
+        ? Math.min(100000000, Math.round(goalValue * 100) / 100)
+        : 0;
+    const existingSeller = getSellerById(sellerId);
+    const nameChanged = !existingSeller || existingSeller.name !== safeName;
 
     const safeShort = clampString(
       safeName.split(' ')[0] || safeName,
@@ -1012,15 +1111,17 @@ export default function App() {
     const refsToUpdate: Array<{ col: 'history' | 'pauseHistory' | 'availableHistory'; id: string }> =
       [];
 
-    history.forEach((h) => {
-      if (h.sellerId === sellerId) refsToUpdate.push({ col: 'history', id: h.id });
-    });
-    pauseHistory.forEach((p) => {
-      if (p.sellerId === sellerId) refsToUpdate.push({ col: 'pauseHistory', id: p.id });
-    });
-    availableHistory.forEach((a) => {
-      if (a.sellerId === sellerId) refsToUpdate.push({ col: 'availableHistory', id: a.id });
-    });
+    if (nameChanged) {
+      history.forEach((h) => {
+        if (h.sellerId === sellerId) refsToUpdate.push({ col: 'history', id: h.id });
+      });
+      pauseHistory.forEach((p) => {
+        if (p.sellerId === sellerId) refsToUpdate.push({ col: 'pauseHistory', id: p.id });
+      });
+      availableHistory.forEach((a) => {
+        if (a.sellerId === sellerId) refsToUpdate.push({ col: 'availableHistory', id: a.id });
+      });
+    }
 
     let batch = writeBatch(db);
     let opCount = 0;
@@ -1028,6 +1129,7 @@ export default function App() {
     batch.update(doc(db, 'stores', activeStoreId, 'sellers', sellerId), {
       name: safeName,
       shortName: safeShort,
+      goalValue: safeGoal,
       updatedAt: serverTimestamp(),
     });
     opCount += 1;
@@ -1319,6 +1421,44 @@ export default function App() {
           <span>Sincronizando TurnFlow na nuvem...</span>
         </div>
       </div>
+    );
+  }
+
+  if (activeView === 'dashboard') {
+    return (
+      <DashboardWorkspace
+        now={now}
+        stats={stats}
+        timerAnalytics={timerAnalytics}
+        allSellers={allSellers}
+        pausedList={pausedList}
+        pauseHistory={pauseHistory}
+        history={history}
+        pauseTypes={pauseTypes}
+        lossReasons={lossReasons}
+        adminCreds={adminCreds}
+        storeId={activeStoreId}
+        storeName={storeName}
+        userUid={user.uid}
+        userEmail={user.email || ''}
+        isStoreOwner={isStoreOwner}
+        storeMembers={storeMembers}
+        onBackToQueue={() => setActiveView('queue')}
+        onAddSeller={(name, goalValue) => void handleAddSeller(name, goalValue)}
+        onEditSeller={(id, name, goalValue) => void handleEditSeller(id, name, goalValue)}
+        onRemoveSeller={(id) => void handleRemoveSeller(id)}
+        onAddPauseType={(p) => void handleAddPauseType(p)}
+        onEditPauseType={(oldP, newP) => void handleEditPauseType(oldP, newP)}
+        onRemovePauseType={(p) => void handleRemovePauseType(p)}
+        onAddLossReason={(r) => void handleAddLossReason(r)}
+        onEditLossReason={(oldR, newR) => void handleEditLossReason(oldR, newR)}
+        onRemoveLossReason={(r) => void handleRemoveLossReason(r)}
+        onUpdateAdminCreds={(creds) => void handleUpdateAdminCreds(creds)}
+        onUpdateStoreName={(name) => void handleUpdateStoreName(name)}
+        onAddStoreMember={handleAddStoreMember}
+        onRemoveStoreMember={handleRemoveStoreMember}
+        onSwitchStore={handleSwitchStore}
+      />
     );
   }
 
@@ -1785,44 +1925,8 @@ export default function App() {
           onClose={() => setShowAdminLoginModal(false)}
           onSuccess={() => {
             setShowAdminLoginModal(false);
-            setShowSettingsModal(true);
+            setActiveView('dashboard');
           }}
-        />
-      )}
-
-      {showSettingsModal && (
-        <SettingsModal
-          now={now}
-          stats={stats}
-          timerAnalytics={timerAnalytics}
-          allSellers={allSellers}
-          pausedList={pausedList}
-          pauseHistory={pauseHistory}
-          history={history}
-          pauseTypes={pauseTypes}
-          lossReasons={lossReasons}
-          adminCreds={adminCreds}
-          storeId={activeStoreId}
-          storeName={storeName}
-          userUid={user.uid}
-          userEmail={user.email || ''}
-          isStoreOwner={isStoreOwner}
-          storeMembers={storeMembers}
-          onClose={() => setShowSettingsModal(false)}
-          onAddSeller={(name) => void handleAddSeller(name)}
-          onEditSeller={(id, name) => void handleEditSeller(id, name)}
-          onRemoveSeller={(id) => void handleRemoveSeller(id)}
-          onAddPauseType={(p) => void handleAddPauseType(p)}
-          onEditPauseType={(oldP, newP) => void handleEditPauseType(oldP, newP)}
-          onRemovePauseType={(p) => void handleRemovePauseType(p)}
-          onAddLossReason={(r) => void handleAddLossReason(r)}
-          onEditLossReason={(oldR, newR) => void handleEditLossReason(oldR, newR)}
-          onRemoveLossReason={(r) => void handleRemoveLossReason(r)}
-          onUpdateAdminCreds={(creds) => void handleUpdateAdminCreds(creds)}
-          onUpdateStoreName={(name) => void handleUpdateStoreName(name)}
-          onAddStoreMember={handleAddStoreMember}
-          onRemoveStoreMember={handleRemoveStoreMember}
-          onSwitchStore={handleSwitchStore}
         />
       )}
 
